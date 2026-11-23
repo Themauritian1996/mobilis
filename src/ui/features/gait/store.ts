@@ -12,9 +12,9 @@ import type {
 } from '../../../core/types/clinical.ts';
 import type { IsoDateTime } from '../../../core/types/common.ts';
 import { getRecordsDb } from '../../../services/db/records.ts';
-import { state } from '../../app-state.ts';
+import { currentUid } from '../session-user.ts';
 
-export const currentUid = (): string => (state.user as { uid?: string } | null)?.uid ?? 'local-user';
+export { currentUid };
 
 export function newId(): string {
   try {

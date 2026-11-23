@@ -2,16 +2,14 @@
  * Accès aux données du volet « traitement » : TOUJOURS par `getRecordsDb()` (jamais Firestore directement).
  * Plans (`plans`), évaluations (`assessments`) et fiche patient (`patients`). Aucune image ni vidéo n'est stockée.
  */
-import * as store from '../../../../www/js/store.js';
+import { currentUid } from '../session-user.ts';
 import type { Assessment, Patient, Plan } from '../../../core/types/clinical.ts';
 import { getRecordsDb } from '../../../services/db/records.ts';
 import { fromStored, pickCurrent } from '../../../domains/treatment/plan.ts';
 import type { TreatmentPlan } from '../../../domains/treatment/types.ts';
 
 /** Identifiant du compte courant (compte local hors connexion). */
-export function currentUid(): string {
-  return (store.currentUser() as { uid?: string } | null)?.uid ?? 'local';
-}
+export { currentUid };
 
 export async function loadPatient(patientId: string): Promise<Patient | null> {
   try {

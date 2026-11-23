@@ -13,10 +13,11 @@ import {
 } from '../../../domains/research/index.ts';
 import { TESTS as ROM_TESTS } from '../../../domains/outcomes/data/romtests.ts';
 import { INSTRUMENTS } from '../../../domains/outcomes/data/proms.ts';
-import { state, profile } from '../../app-state.ts';
+import { profile } from '../../app-state.ts';
 import { esc } from '../../components/html.ts';
 import { icon } from '../../components/icons.ts';
 import { makeT } from '../i18n.ts';
+import { currentUid } from '../session-user.ts';
 import { METRIC_LABELS, PHASE_LABELS, STRINGS } from './strings.ts';
 
 export const t = makeT(STRINGS);
@@ -45,7 +46,7 @@ export function newId(prefix: string): string {
   return `${prefix}_${r}`;
 }
 
-export const uid = (): string => state.user?.uid ?? 'local';
+export const uid = currentUid;
 export const ctx = (): RepoContext => ({ uid: uid(), now: () => new Date(), newId });
 export const today = (): string => todayIso();
 export const role = (): string | undefined => profile()?.role;
