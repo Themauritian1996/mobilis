@@ -1,5 +1,6 @@
 // Routes et navigation du volet « gait » (capture, résultats, comparaison A/B). Drapeau `gait` ; la capture est
-// réservée au clinicien ; un patient connecté peut consulter ses résultats et comparaisons (lecture).
+// ouverte au patient pour son propre dossier seulement (capture simplifiée, spec §10.11) ; un patient connecté peut
+// consulter ses résultats et comparaisons.
 // #/marche/<patientId>[/<évaluationDeRéférence>] · #/marche-res/<assessmentId> · #/marche-ab/<idA>/<idB>
 import { registerNav, registerRoute } from '../registry.ts';
 import { renderCapture } from './capture.ts';
@@ -7,7 +8,12 @@ import { renderCompare } from './compare.ts';
 import { renderResults } from './results.ts';
 import { t } from './ui.ts';
 
-registerRoute({ name: 'marche', flag: 'gait', roles: ['clinician'], render: (ctx) => renderCapture(ctx) });
+registerRoute({
+  name: 'marche',
+  flag: 'gait',
+  roles: ['clinician', 'patient'],
+  render: (ctx) => renderCapture(ctx),
+});
 registerRoute({
   name: 'marche-res',
   flag: 'gait',

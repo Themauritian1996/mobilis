@@ -464,6 +464,31 @@ export function readStoredResult(a: Pick<Assessment, 'result' | 'kind'>): Stored
 export const viewerRole = (profileRole: string | undefined): 'clinician' | 'patient' =>
   profileRole === 'clinician' ? 'clinician' : 'patient';
 
+/** Capture simplifiée du patient (spec §10.11) : seulement dans son propre dossier (id = uid). */
+export const canCapture = (role: 'clinician' | 'patient', patientId: string, uid: string): boolean =>
+  role === 'clinician' || (patientId !== '' && patientId === uid);
+
+/** Vue latérale unique de la capture patient : côté du corps face au téléphone. */
+export const patientCaptureView = (side: Side): GaitView => (side === 'R' ? 'sagittal-right' : 'sagittal-left');
+
+/**
+ * Formulaire de la capture patient : une seule vue latérale, aucune option clinique. Les réglages viennent du
+ * dossier (prothèse seulement si le profil est complet) ; la consigne et la note de modification restent vides.
+ */
+export function patientCaptureForm(base: CaptureFormState, heightCm: string): CaptureFormState {
+  const prosthOk = base.prostheticMode && !!base.prosthesisLevel && !!base.prosthesisSide;
+  return {
+    ...base,
+    heightCm,
+    prostheticMode: prosthOk,
+    footwear: prosthOk ? 'prosthesis' : base.footwear === 'prosthesis' ? 'shoes' : base.footwear,
+    speed: 'comfortable',
+    instruction: '',
+    targetCycles: String(DEFAULT_TARGET_CYCLES),
+    modificationNote: '',
+  };
+}
+
 /**
  * Résultat montré au PATIENT (spec §10.8 et §10.10) : sans l'évaluation prothétique (clinicien et prothésiste), sans
  * défaut réservé au clinicien, et des suggestions limitées aux buts de restauration des déterminants (pas de toxine,

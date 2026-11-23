@@ -10,7 +10,7 @@ import { getActiveMeasures } from '../../../domains/research/active-measures.ts'
 import type { Assessment, MeasureDefinition, Patient, PatientId } from '../../../core/types/clinical.ts';
 import { getRecordsDb } from '../../../services/db/records.ts';
 import type { FeatureRouteContext } from '../registry.ts';
-import { go } from '../../app-state.ts';
+import { go, profile } from '../../app-state.ts';
 import { esc } from '../../components/html.ts';
 import { icon } from '../../components/icons.ts';
 import { toast } from '../../components/toast.ts';
@@ -31,6 +31,10 @@ import {
   validateForm,
   parseCaptureArgs,
   fromCoreView,
+  canCapture,
+  patientCaptureForm,
+  patientCaptureView,
+  viewerRole,
   type CaptureFormState,
   type CaptureSettings,
   type FormErrors,
@@ -38,7 +42,7 @@ import {
 import { currentUid, loadAssessment, loadPatient, newId, nowIso, saveAssessment } from './store.ts';
 import { banner, ensureCss, errorCard, spinner, t } from './ui.ts';
 
-type Step = 'form' | 'views';
+type Step = 'form' | 'views' | 'patient';
 
 const opt = (value: string, label: string, cur: string): string =>
   `<option value="${esc(value)}"${value === cur ? ' selected' : ''}>${esc(label)}</option>`;
@@ -46,7 +50,16 @@ const opt = (value: string, label: string, cur: string): string =>
 export async function renderCapture(ctx: FeatureRouteContext): Promise<void> {
   ensureCss();
   const root = ctx.root;
-  const { patientId, baselineId, study } = parseCaptureArgs(ctx.arg, ctx.arg2);
+  const parsed = parseCaptureArgs(ctx.arg, ctx.arg2);
+  const { patientId, study } = parsed;
+  const role = viewerRole(profile()?.role);
+  const patientMode = role === 'patient';
+  // Le patient ne capture que dans son propre dossier ; pas de « refaire après modification » (réservé au clinicien).
+  const baselineId = patientMode ? undefined : parsed.baselineId;
+  if (!canCapture(role, patientId, currentUid())) {
+    root.innerHTML = errorCard(t('cap_title'), t('cap_denied'), '#/home');
+    return;
+  }
   root.innerHTML = spinner(t('loading'));
   let patient: Patient | null = null;
   let baseline: Assessment | null = null;
@@ -70,7 +83,8 @@ export async function renderCapture(ctx: FeatureRouteContext): Promise<void> {
   const redo = !!baseline;
   const base = defaultsFromPatient(patient);
   const F: CaptureFormState = baseline ? formFromAssessment(baseline, base) : base;
-  let step: Step = 'form';
+  let step: Step = patientMode ? 'patient' : 'form';
+  let patientSide: 'L' | 'R' = F.affectedSide === 'R' ? 'R' : 'L';
   let errors: FormErrors = {};
   let settings: CaptureSettings | null = null;
   let views: GaitView[] = baseline?.views?.length
@@ -118,6 +132,20 @@ export async function renderCapture(ctx: FeatureRouteContext): Promise<void> {
         <button class="btn" type="submit">${esc(t('cap_next'))}</button></form></section>`;
   }
 
+  // ---------------------------------------------------------------- Capture patient : une seule vue latérale
+  function patientHtml(): string {
+    const steps = ['pcap_s1', 'pcap_s2', 'pcap_s3', 'pcap_s4'].map((k) => `<li>${esc(t(k))}</li>`).join('');
+    return `<section class="screen gc-screen"><div class="topbar"><button class="icon-btn" data-go="#/home" aria-label="${esc(t('back'))}">${icon('back', 20)}</button><h1>${esc(t('pcap_title'))}</h1></div>
+      ${banner()}
+      <form class="card" data-form novalidate>
+        <p class="small">${esc(t('pcap_intro'))}</p>
+        <ol class="small gc-prep">${steps}</ol>
+        <label class="field"><span>${esc(t('f_heightCm'))} *</span><input class="input" data-f="heightCm" inputmode="decimal" autocomplete="off" value="${esc(F.heightCm)}"${inv('heightCm')} required><small class="muted">${esc(t('f_heightHelp'))}</small>${err('heightCm')}</label>
+        <label class="field"><span>${esc(t('pcap_side'))}</span><select class="input" data-g="pside">${opt('L', t('pcap_sideL'), patientSide)}${opt('R', t('pcap_sideR'), patientSide)}</select></label>
+        <p class="small muted">${esc(t('cap_prep_privacy'))}</p>
+        <button class="btn" type="submit">${icon('cam', 18)} ${esc(t('cap_start'))}</button></form></section>`;
+  }
+
   // ---------------------------------------------------------------- Étape 2 : choix des vues
   function viewsHtml(): string {
     const s = settings as CaptureSettings;
@@ -138,7 +166,7 @@ export async function renderCapture(ctx: FeatureRouteContext): Promise<void> {
   }
 
   function show(): void {
-    root.innerHTML = step === 'form' ? formHtml() : viewsHtml();
+    root.innerHTML = step === 'patient' ? patientHtml() : step === 'form' ? formHtml() : viewsHtml();
     wire();
   }
 
@@ -165,7 +193,25 @@ export async function renderCapture(ctx: FeatureRouteContext): Promise<void> {
         }
       });
     });
-    if (form)
+    root.querySelector<HTMLSelectElement>('[data-g="pside"]')?.addEventListener('change', (ev) => {
+      patientSide = (ev.target as HTMLSelectElement).value === 'R' ? 'R' : 'L';
+    });
+    if (form && step === 'patient')
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const r = validateForm(patientCaptureForm(F, F.heightCm));
+        if (!r.ok) {
+          errors = r.errors;
+          show();
+          root.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+          return;
+        }
+        errors = {};
+        settings = r.settings;
+        views = [patientCaptureView(patientSide)];
+        launch();
+      });
+    else if (form)
       form.addEventListener('submit', (e) => {
         e.preventDefault();
         const r = validateForm(F, { requireModificationNote: redo });
@@ -212,7 +258,7 @@ export async function renderCapture(ctx: FeatureRouteContext): Promise<void> {
       t,
       onExit: () => {
         overlay = null;
-        step = 'views';
+        step = patientMode ? 'patient' : 'views';
         show();
       },
       onFinished: (recs) => void finish(recs, s),
@@ -246,7 +292,7 @@ export async function renderCapture(ctx: FeatureRouteContext): Promise<void> {
       console.error(e);
       destroyOverlay();
       toast(e instanceof RangeError ? t('err_height') : t('err_analysis'), 6000);
-      step = 'views';
+      step = patientMode ? 'patient' : 'views';
       show();
     }
   }
