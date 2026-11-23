@@ -80,8 +80,39 @@ describe('moteur de règles — variantes pathologiques synthétiques (côté at
     expect(strict.findings.find((x) => x.id === 'foot_drop_steppage' && x.side === 'L')!.status).toBe('absent');
     const doubt = assessGait(an, withConfig({ footDrop: { anomalyBelowDeg: 0, confidentBelowDeg: -30 } }));
     const f = doubt.findings.find((x) => x.id === 'foot_drop_steppage' && x.side === 'L')!;
+    // Bande « doute » sans aucune compensation observée : pas de pied tombant (décision du 23 nov. 2026).
+    expect(f.status).toBe('absent');
+    expect(f.criteria.find((c) => c.id === 'ankle_msw_plantarflexed')!.status).toBe('doubt');
+  });
+
+  it('pied tombant en bande « doute » + compensation observée (circumduction) → possible', () => {
+    const v = variantParams('foot_drop');
+    const comp = (['sagittal-left', 'frontal'] as const).map((view) => {
+      const { frames, truth } = generateGait({
+        ...v,
+        view,
+        circumduction: { L: 0.12, R: v.circumduction.R },
+        ...(view === 'frontal' ? { noise: 0.0007, standingS: 2 } : {}),
+      });
+      return analyzeGait({ frames, view, patient: { heightCm: 175 }, options: { imageAspect: truth.imageAspect } });
+    });
+    const a = assessGait(comp, withConfig({ footDrop: { anomalyBelowDeg: 0, confidentBelowDeg: -30 } }));
+    const f = a.findings.find((x) => x.id === 'foot_drop_steppage' && x.side === 'L')!;
+    expect(f.criteria.find((c) => c.id === 'comp_circumduction')!.status).not.toBe('absent');
     expect(f.status).toBe('possible');
-    expect(f.why.find((c) => c.id === 'ankle_msw_plantarflexed')!.status).toBe('doubt');
+  });
+
+  it('pied tombant franc (< −5°) : retenu sans compensation', () => {
+    const f = assessGait(views('foot_drop')).findings.find((x) => x.id === 'foot_drop_steppage' && x.side === 'L')!;
+    expect(f.criteria.find((c) => c.id === 'ankle_msw_plantarflexed')!.status).toBe('confident');
+    expect(['possible', 'probable']).toContain(f.status);
+  });
+
+  it('marche normale synthétique : aucun pied tombant (ni possible ni probable), deux côtés', () => {
+    const out = assessGait(views('normal')).findings.filter(
+      (x) => ['foot_drop_steppage', 'dynamic_equinus_equinovarus', 'genu_recurvatum'].includes(x.id),
+    );
+    for (const f of out) expect(['absent', 'insufficient_data']).toContain(f.status);
   });
 
   it('nombre minimal de cycles configurable → données insuffisantes', () => {

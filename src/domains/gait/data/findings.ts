@@ -13,6 +13,7 @@ import {
   sideDelta,
   sideRatioPct,
   threshold,
+  type CriterionRole,
   type CriterionSpec,
   type FindingDefinition,
 } from '../rules.ts';
@@ -87,11 +88,14 @@ interface Def {
   readonly determinants: readonly DeterminantId[];
   readonly criteria: readonly CriterionSpec[];
   readonly global?: boolean;
+  readonly doubtNeeds?: readonly CriterionRole[];
 }
 
 const DEFS: readonly Def[] = [
   {
     id: 'foot_drop_steppage',
+    // Bande 0 / −5° plus étroite que l'erreur 2D de la cheville (7,4°) : « possible » exige une compensation observée.
+    doubtNeeds: ['compensation'],
     determinants: ['foot_ankle_rockers', 'knee_ankle_interaction'],
     criteria: [
       {
@@ -369,6 +373,8 @@ const DEFS: readonly Def[] = [
   },
   {
     id: 'genu_recurvatum',
+    // Bande 0 / −5° plus étroite que l'erreur 2D du genou (5,6°) : « possible » exige un signe d'accompagnement.
+    doubtNeeds: ['supporting'],
     determinants: ['stance_knee_flexion', 'knee_ankle_interaction'],
     criteria: [
       {
@@ -379,6 +385,15 @@ const DEFS: readonly Def[] = [
         thresholdType: 'proposed_heuristic',
         refs: ['bleyenheuft2010', 'physiopedia_gait_cycle'],
         evaluate: threshold(pick.self('knee_min_stance'), 'below', 0, -5),
+      },
+      {
+        id: 'ankle_pf_stance',
+        role: 'supporting',
+        text: 'Équin en appui (dorsiflexion maximale < 5°) : mécanisme fréquent du recurvatum',
+        metric: 'peak_ankle_dorsiflexion_stance',
+        thresholdType: 'proposed_heuristic',
+        refs: ['rodda2001'],
+        evaluate: threshold(pick.self('peak_ankle_dorsiflexion_stance'), 'below', 5, 0),
       },
     ],
   },
@@ -441,6 +456,8 @@ const DEFS: readonly Def[] = [
   },
   {
     id: 'dynamic_equinus_equinovarus',
+    // Bande −5 / −10° plus étroite que l'erreur 2D de la cheville (7,4°) : « possible » exige un signe d'accompagnement.
+    doubtNeeds: ['supporting'],
     determinants: ['foot_ankle_rockers', 'knee_ankle_interaction'],
     criteria: [
       {
@@ -469,6 +486,15 @@ const DEFS: readonly Def[] = [
         thresholdType: 'proposed_heuristic',
         refs: [],
         evaluate: threshold(pick.self('heel_alignment_stance'), 'below', -5, -8),
+      },
+      {
+        id: 'knee_hyperextension_stance_support',
+        role: 'supporting',
+        text: 'Genou en hyperextension en appui (minimum < 0°) : compensation fréquente de l’équin',
+        metric: 'knee_min_stance',
+        thresholdType: 'proposed_heuristic',
+        refs: ['rodda2001'],
+        evaluate: threshold(pick.self('knee_min_stance'), 'below', 0, -5),
       },
     ],
   },
@@ -583,5 +609,6 @@ export const GAIT_FINDINGS: readonly FindingDefinition[] = DEFS.map((d) => {
     camera2dLimits: j.camera2dLimits,
     audience: 'patient_and_clinician',
     ...(d.global ? { global: true } : {}),
+    ...(d.doubtNeeds ? { doubtNeeds: d.doubtNeeds } : {}),
   };
 });

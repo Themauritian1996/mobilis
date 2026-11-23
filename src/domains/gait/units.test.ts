@@ -5,7 +5,7 @@ import { perryPhases } from './cycles.ts';
 import { GAIT_FINDINGS } from './data/findings.ts';
 import { NORMS, normFor, PHASES, reference, refStatus } from './data/norms.ts';
 import { dominantPeriod } from './events.ts';
-import { evaluateCriterion, metricSource, threshold, pick } from './rules.ts';
+import { evaluateCriterion, metricSource, requiredCycles, threshold, pick } from './rules.ts';
 import { angle3, butterworthLowPass, filtfilt, findPeaks, interpolateGaps, lowPass, mean, sd } from './signal.ts';
 import type { GaitAnalysis, GaitMetric } from './types.ts';
 import { PROSTHETIC_DEVIATIONS, PROSTHETIC_CATALOG } from '../prosthetics/index.ts';
@@ -115,11 +115,32 @@ describe('règles : concordance entre cycles', () => {
     refs: [],
     evaluate: threshold(pick.self('ankle_msw'), 'below', 0, -5),
   };
-  it('≥ 2/3 des cycles : confiant ; sinon rétrogradé', () => {
+  it('≥ ⌈2/3 × cycles⌉ cycles : retenu ; sinon absent (règle stricte)', () => {
     expect(evaluateCriterion(spec, src([-10, -9, -8]), 'L').status).toBe('confident');
-    expect(evaluateCriterion(spec, src([-30, 1, 2]), 'L').status).toBe('doubt');
+    expect(evaluateCriterion(spec, src([-30, 1, 2]), 'L').status).toBe('absent');
+    expect(evaluateCriterion(spec, src([-30, -30, 2]), 'L').status).toBe('confident');
     expect(evaluateCriterion(spec, src([-2, -3, -1]), 'L').status).toBe('doubt');
     expect(evaluateCriterion(spec, src([2, 3, 1]), 'L').status).toBe('absent');
     expect(evaluateCriterion(spec, src([2, 3, 1]), 'R').status).toBe('unavailable');
+  });
+  it('6 cycles : 4 sur 6 suffisent, 3 sur 6 ne suffisent pas', () => {
+    expect(requiredCycles(6, 2 / 3)).toBe(4);
+    expect(requiredCycles(3, 2 / 3)).toBe(2);
+    expect(requiredCycles(5, 2 / 3)).toBe(4);
+    expect(evaluateCriterion(spec, src([-10, -10, -10, -10, 1, 1]), 'L').status).toBe('confident');
+    expect(evaluateCriterion(spec, src([-10, -10, -10, 1, 1, 1]), 'L').status).toBe('absent');
+  });
+  it('fraction configurable (3/4)', () => {
+    const cfg = { ...DEFAULT_GAIT_CONFIG, minCycleAgreement: 0.75 };
+    const s2 = metricSource(
+      [{ view: 'sagittal-left', metrics: [m([-20, -20, -20, 1])] } as unknown as GaitAnalysis],
+      cfg,
+    );
+    expect(evaluateCriterion(spec, s2, 'L').status).toBe('confident');
+    const s3 = metricSource(
+      [{ view: 'sagittal-left', metrics: [m([-20, -20, 1, 1])] } as unknown as GaitAnalysis],
+      cfg,
+    );
+    expect(evaluateCriterion(spec, s3, 'L').status).toBe('absent');
   });
 });

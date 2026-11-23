@@ -79,8 +79,15 @@ Chaque critère a un seuil d'**anomalie** et un seuil **« confiant »** ; entre
 cheville en oscillation moyenne < 0° = anomalie, < −5° = confiant (configurable). Ailleurs, la bande de doute est l'erreur
 2D de Stenum 2021 (hanche 4,0°, genou 5,6°, cheville 7,4° ; frontal 3°, proposition) ou un demi-seuil. Rôles :
 `primary`, `required`, `supporting`, `compensation` (signes compensatoires sagittaux ET frontaux/postérieurs : steppage,
-circumduction, hip hiking, vaulting), `contrary`. Concordance : ≥ 3 cycles valides par côté et critère présent dans ≥ 2/3
-des cycles (sinon « confiant » → « doute »). Statut : `probable`, `possible`, `absent`, `insufficient_data`, `observe`.
+circumduction, hip hiking, vaulting), `contrary`. **Règle des 2/3 stricte** (décision du 23 nov. 2026) : ≥ 3 cycles
+valides par côté ; un critère n'est retenu que s'il est présent dans au moins ⌈`minCycleAgreement` × cycles valides⌉
+cycles (2/3 par défaut, configurable : 4 sur 6, 2 sur 3) ; sinon il est « absent » (plus de rétrogradation vers « doute »).
+**Corroboration obligatoire** (`FindingDefinition.doubtNeeds`) pour les défauts dont la bande « doute » est plus étroite
+que l'erreur 2D publiée : si le critère principal n'est qu'en « doute », il faut au moins un critère d'un rôle donné, sinon
+le défaut est « absent ». Pied tombant : « possible » seulement si cheville < 0° ET au moins une compensation observée
+(steppage hanche/genou, circumduction, hip hiking, vaulting) ; « confiant » (< −5°) retenu sans compensation. Même exigence
+(signe d'accompagnement `supporting`) pour l'équin dynamique (bande −5/−10° < 7,4°) et le genu recurvatum (0/−5° < 5,6°).
+Non étendu : hip hiking (bande frontale 1,5/3°, estimation sans signe d'accompagnement défini) — à trancher. Statut : `probable`, `possible`, `absent`, `insufficient_data`, `observe`.
 Score du défaut (0–1, pas un score global) = 0,6 (confiant) ou 0,35 (doute) + 0,1 par signe d'appui (max 0,3) − 0,15 par
 signe contraire, pondéré par la part d'estimations. Chaque résultat : `why` (critères remplis avec valeur, seuils,
 concordance, type de seuil), causes, diagnostics différentiels, **suggestions orientées vers la restauration du/des

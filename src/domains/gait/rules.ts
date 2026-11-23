@@ -112,6 +112,12 @@ export interface FindingDefinition {
   readonly audience: 'clinician' | 'patient_and_clinician';
   /** Défaut global (ex. vitesse) : évalué une fois, rapporté côté « L » par convention, `side` ignoré. */
   readonly global?: boolean;
+  /**
+   * Bande « doute » plus étroite que l'erreur 2D publiée : si le critère principal n'est que « doute » (pas
+   * « confiant »), au moins un critère de l'un de ces rôles doit être observé, sinon le défaut est « absent »
+   * (décision clinique du 23 nov. 2026 : corrélation obligatoire avec les compensations).
+   */
+  readonly doubtNeeds?: readonly CriterionRole[];
 }
 
 // ------------------------------------------------------------------------------------------------ Sources
@@ -296,9 +302,12 @@ export function evaluateCriterion(spec: CriterionSpec, src: MetricSource, side: 
   let status: CriterionStatus = 'absent';
   if (crosses(r.value, r.confident, r.direction)) status = 'confident';
   else if (crosses(r.value, r.anomaly, r.direction)) status = 'doubt';
-  // Concordance entre cycles : sous le seuil (2/3 par défaut), un critère « confiant » descend à « doute ».
-  if (status !== 'absent' && agreement !== null && agreement < src.config.minCycleAgreement)
-    status = status === 'confident' ? 'doubt' : 'absent';
+  // Règle des 2/3 stricte : le critère n'est retenu que s'il est présent dans au moins ⌈fraction × cycles valides⌉
+  // cycles (ex. 4 sur 6) ; sinon il est « absent », qu'il soit « confiant » ou « doute ».
+  if (status !== 'absent' && pc && pc.length) {
+    const crossing = pc.filter((v) => crosses(v, r.anomaly, r.direction)).length;
+    if (crossing < requiredCycles(pc.length, src.config.minCycleAgreement)) status = 'absent';
+  }
   return {
     ...base,
     value: r.value,
@@ -309,6 +318,11 @@ export function evaluateCriterion(spec: CriterionSpec, src: MetricSource, side: 
     cycleAgreement: agreement,
     estimate: r.estimate,
   };
+}
+
+/** Nombre minimal de cycles (⌈fraction × n⌉, tolérance flottante) où le critère doit être présent. */
+export function requiredCycles(n: number, fraction: number): number {
+  return Math.ceil(fraction * n - 1e-9);
 }
 
 const present = (c: CriterionResult): boolean => c.status === 'confident' || c.status === 'doubt';
@@ -340,7 +354,9 @@ export function evaluateFinding(
     const conf = prim.some((c) => c.status === 'confident');
     const doubt = prim.some((c) => c.status === 'doubt');
     const reqOk = req.every((c) => c.status === 'unavailable' || present(c));
-    if ((conf || doubt) && reqOk) {
+    const corroborated =
+      conf || !def.doubtNeeds || criteria.some((c) => def.doubtNeeds!.includes(c.role) && present(c));
+    if ((conf || doubt) && reqOk && corroborated) {
       score = conf ? 0.6 : 0.35;
       score += Math.min(0.3, 0.1 * support.filter(present).length);
       score -= 0.15 * contrary.filter(present).length;
