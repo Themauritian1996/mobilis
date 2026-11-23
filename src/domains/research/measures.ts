@@ -59,7 +59,7 @@ export function toCustomAngleDefinition(m: MeasureDefinition): CustomAngleDefini
   if (!side || at === null) return null;
   const [a, b, c] = m.landmarks;
   if (![a, b, c].every((k) => Number.isInteger(k) && k >= 0 && k < 33) || new Set([a, b, c]).size !== 3) return null;
-  return { id: m.id, a, b, c, side, at, reference: 'raw' };
+  return { id: m.id, a, b, c, side, at, reference: m.reference === 'fromStanding' ? 'fromStanding' : 'raw' };
 }
 
 /** Repères du squelette proposés sur le schéma cliquable (indices MediaPipe Pose, position du schéma 0–100). */

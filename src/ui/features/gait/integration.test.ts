@@ -51,6 +51,19 @@ describe('capture : mesures personnalisées et suivi', () => {
     expect(Number.isFinite(out.customMeasures['cust1']?.value)).toBe(true);
   });
 
+  it('angle personnalisé : brut par défaut, « mis à zéro sur la station debout » en option (rétrocompatible)', () => {
+    const zeroed: MeasureDefinition = { ...knee, id: 'cust3', reference: 'fromStanding' };
+    const out = analyzeCapture(recs, r.settings, null, 2026, [knee, zeroed]);
+    const raw = out.customMeasures['cust1']!.value;
+    const z = out.customMeasures['cust3']!.value;
+    expect(Number.isFinite(raw)).toBe(true);
+    expect(Number.isFinite(z)).toBe(true);
+    expect(Math.abs(raw - z)).toBeGreaterThan(1);
+    // Défaut inchangé : sans `reference`, même valeur que « raw » explicite.
+    const explicitRaw = analyzeCapture(recs, r.settings, null, 2026, [{ ...knee, id: 'cust4', reference: 'raw' }]);
+    expect(explicitRaw.customMeasures['cust4']!.value).toBeCloseTo(raw, 9);
+  });
+
   it('renseigne studyId, timepointId et la condition normalisée', () => {
     const out = analyzeCapture(recs, r.settings, null, 2026, [knee]);
     const d = buildAssessmentDoc({

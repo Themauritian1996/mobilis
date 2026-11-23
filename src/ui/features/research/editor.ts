@@ -38,6 +38,7 @@ interface MeasureFormState {
   rom: string;
   prom: string;
   picks: number[];
+  reference: 'raw' | 'fromStanding';
   label: string;
 }
 
@@ -52,6 +53,7 @@ const freshForm = (): MeasureFormState => ({
   rom: Object.keys(ROM_TESTS)[0] ?? '',
   prom: 'nprs',
   picks: [],
+  reference: 'raw',
   label: '',
 });
 
@@ -120,6 +122,7 @@ function measureFormHtml(f: MeasureFormState): string {
         <div class="rs-custom-side">${[0, 1, 2].map((k) => `<label class="field"><span>${k + 1}${k === 1 ? ' (sommet / vertex)' : ''}</span><select class="input" data-pick="${k}"><option value="">—</option>${SKELETON_POINTS.map((p) => opt(String(p.index), bi(LANDMARK_LABELS[p.key]), String(f.picks[k] ?? ''))).join('')}</select></label>`).join('')}
         <button type="button" class="btn sm ghost" data-a="picks-reset">${esc(t('rs_customReset'))}</button></div></div>
         ${sideSelect(f.side, false)}${momentFields(f)}
+        <label class="field"><span>${esc(t('rs_reference'))}</span><select class="input" data-f="reference">${opt('raw', t('rs_ref_raw'), f.reference)}${opt('fromStanding', t('rs_ref_standing'), f.reference)}</select></label>
         <p class="small muted">${esc(t('rs_measureAtCapture'))} <span class="chip sm warn">${esc(t('rs_estimate'))}</span></p>`;
       break;
     case 'rom': {
@@ -179,6 +182,7 @@ function toMeasure(f: MeasureFormState): MeasureDefinition {
         landmarks: [f.picks[0] ?? -1, f.picks[1] ?? -1, f.picks[2] ?? -1],
         side: f.side,
         phase: at,
+        ...(f.reference === 'fromStanding' ? { reference: 'fromStanding' as const } : {}),
       };
     case 'rom':
       return { id, kind: 'rom', label, metricId: f.rom, ...(ROM_TESTS[f.rom]?.sided ? { side: f.side } : {}) };
@@ -357,6 +361,7 @@ export function mountProtocolEditor(
         form = { ...freshForm(), kind, side: form.side };
       } else if (k === 'pct') form.pct = Math.max(0, Math.min(100, Math.round(Number(el.value) || 0)));
       else if (k === 'side') form.side = el.value as Side;
+      else if (k === 'reference') form.reference = el.value === 'fromStanding' ? 'fromStanding' : 'raw';
       else if (k === 'metric' || k === 'curve' || k === 'phase' || k === 'rom' || k === 'prom' || k === 'label')
         form[k] = el.value;
       if (k !== 'label') draw();

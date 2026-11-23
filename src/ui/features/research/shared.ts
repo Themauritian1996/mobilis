@@ -105,7 +105,7 @@ export function describeMeasure(m: MeasureDefinition): string {
     case 'prom':
       return m.metricId === PAIN_METRIC_ID ? t('rs_kind_pain') : `${t('rs_kind_prom')} — ${promName(m.metricId ?? '')}`;
     case 'custom_angle':
-      return `${t('rs_kind_custom_angle')} — ${(m.landmarks ?? []).join('-')}${phase}${side}`;
+      return `${t('rs_kind_custom_angle')} — ${(m.landmarks ?? []).join('-')}${phase}${side}${m.reference === 'fromStanding' ? ` · ${t('rs_ref_standingShort')}` : ''}`;
   }
 }
 

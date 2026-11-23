@@ -153,6 +153,8 @@ export interface MeasureDefinition {
   readonly side?: Side;
   /** Mesure personnalisée : 3 repères du squelette (indices MediaPipe) → angle. */
   readonly landmarks?: readonly [number, number, number];
+  /** Mesure personnalisée : `raw` (défaut, angle géométrique brut) ou `fromStanding` (mis à zéro sur la station debout). */
+  readonly reference?: 'raw' | 'fromStanding';
 }
 
 export interface Timepoint {

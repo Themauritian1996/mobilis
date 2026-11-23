@@ -47,6 +47,8 @@ describe('mesures', () => {
       at: 'MSw',
       reference: 'raw',
     });
+    expect(toCustomAngleDefinition({ ...m, reference: 'fromStanding' })!.reference).toBe('fromStanding');
+    expect(toCustomAngleDefinition({ ...m, reference: 'raw' })!.reference).toBe('raw');
     expect(toCustomAngleDefinition({ ...m, landmarks: [23, 23, 27] })).toBeNull();
     expect(toCustomAngleDefinition({ ...m, side: 'none' })).toBeNull();
     expect(validateMeasure({ ...m, phase: 'pct:50' })).toEqual([]);
