@@ -17,7 +17,8 @@ export { primeAudio };
 export const MIN_GAP = 3000,
   FALLBACK_MS = 8000,
   FIRST_MS = 2500,
-  FRAME_MS = 1000;
+  FRAME_MS = 1000,
+  FRAME_START_MS = 1500;
 
 const WS =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
@@ -248,6 +249,7 @@ export function startLiveCoach(o: LiveOptions): LiveCoach {
   const remarks: string[] = []; // dernières remarques du coach (2 gardées) : on interdit de les répéter
   const verdicts: LiveRepVerdict[] = []; // verdicts du compteur local (série en cours)
   const lastVerdict = (): LiveRepVerdict | null => verdicts[verdicts.length - 1] ?? null;
+  let frameStartT: Timer = 0;
   let speakingUntil = 0; // fin estimée de la parole déjà programmée
   const cv = document.createElement('canvas');
   primeAudio();
@@ -269,6 +271,41 @@ export function startLiveCoach(o: LiveOptions): LiveCoach {
     g.restore();
     return cv.toDataURL('image/jpeg', 0.6).split(',')[1] as string;
   };
+  // Image du flux continu : encodage JPEG ASYNCHRONE (toBlob, image réduite) pour ne pas bloquer le fil principal.
+  // Séance fournissant déjà `frame` : appel différé hors du tick. Repli synchrone si toBlob est absent.
+  const frameAsync = (w = 384): Promise<string | null> =>
+    new Promise((resolve) => {
+      if (!imageConsent()) return resolve(null);
+      if (o.frame) {
+        const f = o.frame;
+        setTimeout(() => resolve(f(w)), 0);
+        return;
+      }
+      const v = o.video as HTMLVideoElement;
+      if (!v || !v.videoWidth) return resolve(null);
+      cv.width = w;
+      cv.height = Math.round((v.videoHeight / v.videoWidth) * w);
+      const g = cv.getContext('2d') as CanvasRenderingContext2D;
+      g.save();
+      if (o.mirror) {
+        g.translate(cv.width, 0);
+        g.scale(-1, 1);
+      }
+      g.drawImage(v, 0, 0, cv.width, cv.height);
+      g.restore();
+      if (typeof cv.toBlob !== 'function') return resolve(frame(w));
+      cv.toBlob(
+        (b) => {
+          if (!b) return resolve(null);
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result).split(',')[1] ?? null);
+          r.onerror = () => resolve(null);
+          r.readAsDataURL(b);
+        },
+        'image/jpeg',
+        0.55,
+      );
+    });
   const state = (): LiveSessionState => {
     try {
       return (o.getState && o.getState()) || {};
@@ -323,6 +360,7 @@ export function startLiveCoach(o: LiveOptions): LiveCoach {
   }
 
   function clearTimers(): void {
+    clearTimeout(frameStartT || undefined);
     clearInterval(frameTimer || undefined);
     clearInterval(checkTimer || undefined);
     clearInterval(snapTimer || undefined);
@@ -471,13 +509,27 @@ export function startLiveCoach(o: LiveOptions): LiveCoach {
         busy = false;
         if (!sent) lastCheck = Date.now();
         o.onState('live');
+        clearTimeout(frameStartT || undefined);
         clearInterval(frameTimer || undefined);
         clearInterval(checkTimer || undefined);
-        frameTimer = setInterval(() => {
-          if (stopped || sock.readyState !== 1 || isPaused()) return;
-          const d = frame();
-          if (d) sock.send(JSON.stringify({ realtimeInput: { video: { data: d, mimeType: 'image/jpeg' } } }));
-        }, FRAME_MS);
+        // le flux d'images démarre ~1,5 s après le début de la série (pas de saccade au lancement)
+        let framing = false;
+        const tickFrame = (): void => {
+          if (stopped || sock.readyState !== 1 || isPaused() || framing) return;
+          framing = true;
+          void frameAsync()
+            .then((d) => {
+              if (d && !stopped && sock.readyState === 1)
+                sock.send(JSON.stringify({ realtimeInput: { video: { data: d, mimeType: 'image/jpeg' } } }));
+            })
+            .finally(() => {
+              framing = false;
+            });
+        };
+        frameStartT = setTimeout(() => {
+          tickFrame();
+          frameTimer = setInterval(tickFrame, FRAME_MS);
+        }, FRAME_START_MS);
         checkTimer = setInterval(fallbackTick, 500);
         schedule();
         return;
