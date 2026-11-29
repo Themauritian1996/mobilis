@@ -7,3 +7,8 @@ www/review.html
 /coverage/
 *.tsbuildinfo
 .claude/
+
+# Outil de rejeu : données de santé et visage (jamais dans le dépôt)
+*.landmarks.json
+/tools/replay/out/
+scratchpad/replay/

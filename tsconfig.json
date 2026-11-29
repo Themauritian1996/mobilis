@@ -38,6 +38,7 @@
     "tests/**/*.ts",
     "www/js/**/*.js",
     "vite.config.ts",
+    "tools/**/*.ts",
     "vitest.config.ts",
     "vitest.rules.config.ts"
   ],
