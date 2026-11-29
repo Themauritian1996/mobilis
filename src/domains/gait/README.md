@@ -47,7 +47,8 @@ Vues : `sagittal-left` (caméra du côté gauche du patient), `sagittal-right`, 
    normalisation 0–100 % sur **101 points** ; **phases de Perry** recalées sur les événements (fin de LR = décollement
    controlatéral, fin de TSt = contact controlatéral, fin de PSw = décollement ; MSt/TSt et tiers de l'oscillation
    selon les proportions de `norms.json > phases`).
-6. **Angles** (`kinematics.ts`) : flexion +, dorsiflexion + ; **hanche = cuisse–verticale (Perry)** ; genou = cuisse −
+6. **Angles** (`kinematics.ts`) : composante avant corrigée de l'inclinaison du plan de marche au-delà de 10°
+   (`out-of-plane.ts`, voir « Précision ») ; flexion +, dorsiflexion + ; **hanche = cuisse–verticale (Perry)** ; genou = cuisse −
    jambe ; cheville = angle du pied (talon → orteil) − angle de la jambe ; tronc = hanches → épaules vs verticale.
    **Zéro = station debout** (moyenne de la 1re seconde soustraite). Plan frontal (estimations) : obliquité pelvienne,
    inclinaison latérale du tronc, FPPA du genou (signe valgus = genou médial à la ligne hanche–cheville, Willson & Davis
@@ -137,6 +138,19 @@ des déterminants.
   déterminant affecté.
 * Perspective et parallaxe : caméra non perpendiculaire, repères à des profondeurs différentes (hanche plus large que
   le genou), rotations hors plan projetées en flexion/valgus ; la calibration debout doit se faire au centre de l'image.
+* **Inclinaison hors plan** (`out-of-plane.ts`, ADR `docs/adr/0010-angles-hors-plan.md`) : en vue latérale, si le plan
+  de marche fait un angle θ avec l'image (trajectoire oblique, patient qui se rapproche), la composante avant des
+  segments est réduite d'un facteur c = cos(θ + β) / cos β (β = direction de visée). θ est estimé par l'axe principal
+  des segments des membres inférieurs dans les `worldLandmarks`, sinon par la trajectoire du bassin (rapprochement
+  mesuré par la longueur du tronc, focale supposée `focalRatio` = 0,73 du grand côté, `to_verify`) ; le
+  raccourcissement apparent des cuisses/jambes sert de contrôle croisé (`lengthsDeg`, peu fiable sous ~25°). Zone morte
+  |θ| < 10° → angles strictement inchangés ; au-delà, composante avant ÷ c (`rawSagittal(…, fwd)`, aussi
+  `measureCustomAngle`). Cycles obliques (> 25°, plan ou trajectoire) : marqués dans `analysis.outOfPlane.cycles`,
+  avertissement « Trajectoire oblique … », confiance des métriques angulaires × (1 − 0,5 × part oblique), exclus si
+  `options.outOfPlane.excludeOblique`. Précision (synthétique, 60 i/s, `worldLandmarks` bruités z σ 2 cm) : courbe
+  moyenne du genou 2,3° (pic 3,6°) à 30° contre 3,5° (6,1°) en 2D brut ; à 35° : 2,9° (5,8°) contre 9,4° (20°) ; θ
+  estimé à ± 0,5° (monde) et ± 0,3° (trajectoire, focale connue). Non corrigés : longueur de pas et vitesse, vue
+  frontale.
 * Résultats sur squelettes **synthétiques** (`testing/synthetic.ts`, tests `*.test.ts`) : événements Zeni à ±1 trame à
   30 i/s (≥ 90 % à ±1 et tous à ±2 trames à 60 i/s) ; vues frontale/postérieure ≥ 75 % à ±2 trames ; longueur de pas
   et vitesse à ±5 % (taille ou objet d'échelle) ; angles : erreur moyenne < 2° et pics/valeur au contact à ±2° (référence

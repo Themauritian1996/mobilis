@@ -15,6 +15,9 @@ import {
   FAULT_JOINTS,
   detectPlane,
   bodyVisible,
+  depthFor,
+  lastWorldLandmarks,
+  SegmentCalibrator,
 } from '../../../www/js/pose.js';
 import {
   speak,
@@ -243,6 +246,7 @@ interface StepState {
   checks?: { cue: string; value: unknown; kind: string; limit: unknown }[];
   faults?: unknown;
   guard?: boolean;
+  outOfPlane?: boolean;
 }
 
 export { doseText };
@@ -433,8 +437,11 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
   const smooth = new LandmarkSmoother();
   const guard = new SubjectGuard();
   const sideVote = new HandSideVote();
+  // longueurs vraies des segments (station debout) : correction des angles hors plan (ADR 0010)
+  const segCal = new SegmentCalibrator();
   function resetTrack(): void {
     smooth.reset();
+    segCal.reset();
     guard.reset();
     sideVote.reset();
     T.handPrev = null;
@@ -1810,7 +1817,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       T.lastLm = lm ?? null;
       T.lastFj = fj;
       if (gd.jumped) return; // quelqu'un passe derrière : on garde le squelette du patient, on ne compte pas cette image
-      const p = toPx(lm, V.fw, V.fh);
+      const p = { ...toPx(lm, V.fw, V.fh), ...depthFor(lm, V.fw, V.fh, lastWorldLandmarks(), segCal) };
       if (!bodyVisible(p)) {
         if (now - lastWarn > 3000) {
           lastWarn = now;
@@ -1832,6 +1839,13 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       }
       const st: StepState = tk.update(p, now);
       T.lastSt = st;
+      // segment mesuré trop incliné hors du plan de la caméra : l'angle 2D serait faussé (ADR 0010)
+      if (st.outOfPlane && now - lastWarn > 6000) {
+        lastWarn = now;
+        const k = pl === 'side' ? 'turnSide' : 'turnFront';
+        cue(k);
+        showCue(t(k), 'bad');
+      }
       if (tk.calibrated) {
         moveCheck(p, now, pl);
         if (T.guides) drawGuides(g, proj, V.W, V.H, T.mm as NonNullable<typeof T.mm>, isMirror());

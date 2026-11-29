@@ -79,6 +79,56 @@ export interface GaitAnalysisOptions {
   /** Rapport largeur/hauteur de l'image (px). Défaut 9/16 (téléphone en portrait). */
   readonly imageAspect?: number;
   readonly scaleObject?: ScaleObject;
+  /** Correction de l'inclinaison du plan de marche par rapport à la caméra (vue latérale, ADR 0010). */
+  readonly outOfPlane?: GaitOutOfPlaneOptions;
+}
+
+/** Paramètres de la correction hors plan de la marche (ADR 0010, out-of-plane.ts). */
+export interface GaitOutOfPlaneOptions {
+  /** Sous cette inclinaison du plan de marche, aucune correction (°). Défaut 10. */
+  readonly deadZoneDeg?: number;
+  /** Au-delà, cycle marqué oblique (°). Défaut 25. */
+  readonly warnDeg?: number;
+  /** Exclure (rejeter) les cycles obliques au lieu de seulement les marquer. Défaut false. */
+  readonly excludeOblique?: boolean;
+  /** Focale supposée, fraction du grand côté de l'image (`to_verify`). Défaut 0,73 (téléphone ≈ 26 mm équivalent). */
+  readonly focalRatio?: number;
+  /** false : angles 2D bruts (indicateurs conservés). Défaut true. */
+  readonly correct?: boolean;
+}
+
+/** Inclinaison hors plan d'un cycle (vue latérale). */
+export interface CycleObliquity {
+  readonly side: Side;
+  readonly startFrame: number;
+  readonly endFrame: number;
+  /** Inclinaison du plan de marche (°, moyenne du cycle) ; null si inconnue. */
+  readonly planeDeg: number | null;
+  /** Obliquité de la trajectoire du bassin (°) : déplacement dans l'image et rapprochement de la caméra. */
+  readonly trajectoryDeg: number | null;
+  /** Cycle non parallèle à la caméra (au-delà du seuil). */
+  readonly oblique: boolean;
+}
+
+/** Rapport d'inclinaison hors plan d'un enregistrement en vue latérale (sérialisable). */
+export interface OutOfPlaneReport {
+  /** Source de l'estimation du plan de marche : worldLandmarks, sinon trajectoire du bassin. */
+  readonly method: 'world' | 'trajectory' | 'none';
+  /** Inclinaison médiane du plan de marche pendant la marche (°). */
+  readonly planeDeg: number | null;
+  /** Écart médian entre l'axe « monde » et l'axe de la trajectoire (°), contrôle croisé. */
+  readonly crossCheckDeg: number | null;
+  /** Inclinaison effective estimée par raccourcissement apparent des cuisses et jambes (°, contrôle croisé, peu fiable
+   *  sous ~25° : les longueurs 2D varient de quelques % pendant la marche). */
+  readonly lengthsDeg: number | null;
+  /** Correction appliquée aux angles sagittaux (au moins une trame hors zone morte). */
+  readonly corrected: boolean;
+  readonly deadZoneDeg: number;
+  readonly warnDeg: number;
+  readonly cycles: readonly CycleObliquity[];
+  readonly obliqueCycles: number;
+  /** Cycles obliques rejetés (`excludeOblique`). */
+  readonly excluded: boolean;
 }
 
 export interface GaitRecordingInput {
@@ -213,4 +263,6 @@ export interface GaitAnalysis {
   readonly metrics: readonly GaitMetric[];
   readonly curves: readonly CycleCurve[];
   readonly warnings: readonly string[];
+  /** Vue latérale : inclinaison du plan de marche, cycles obliques, correction des angles (ADR 0010). */
+  readonly outOfPlane?: OutOfPlaneReport;
 }

@@ -16,6 +16,7 @@ import {
   viewOf,
   type ElbowFrame,
 } from './devices.ts';
+import { renderPose } from '../../vision/testing/synthetic-pose.ts';
 
 /** Bras droit du patient (côté R) vu de profil : épaule en (0,3 ; 0,3), coude en dessous, poignet selon `flexion`. */
 function arm(flexionDeg: number, vis = 0.9): ElbowFrame {
@@ -36,6 +37,23 @@ function arm(flexionDeg: number, vis = 0.9): ElbowFrame {
 describe('angle du coude par caméra', () => {
   it('mesure la flexion (180° − angle épaule–coude–poignet)', () => {
     for (const f of [0, 20, 25, 30, 45, 90]) expect(elbowFlexion(arm(f), 'R')?.flexionDeg).toBeCloseTo(f, 5);
+  });
+
+  it('hors plan (ADR 0010) : angle 3D stable quand le patient pivote, inchangé sans worldLandmarks', () => {
+    const pose = (t: number) =>
+      renderPose({ side: 'R', shoulderElevDeg: 25, elbowFlexDeg: 30, bodyYawDeg: -t, distanceM: 2.5 });
+    const at = (t: number, world: boolean) => {
+      const r = pose(t);
+      return elbowFlexion({ lm: r.landmarks, w: r.cam.w, h: r.cam.h, ...(world ? { world: r.world } : {}) }, 'R');
+    };
+    expect(at(0, true)?.flexionDeg).toBe(at(0, false)?.flexionDeg);
+    const e3 = Math.abs((at(30, true)?.flexionDeg ?? NaN) - 30);
+    expect(e3).toBeLessThanOrEqual(2);
+    expect(Math.abs((at(45, true)?.flexionDeg ?? NaN) - 30)).toBeLessThan(
+      Math.abs((at(45, false)?.flexionDeg ?? NaN) - 30),
+    );
+    expect(at(40, true)?.outOfPlane).toBe(true);
+    expect(at(0, false)?.outOfPlane).toBeUndefined();
   });
 
   it('refuse une mesure quand un repère est peu visible', () => {

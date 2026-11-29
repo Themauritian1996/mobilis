@@ -15,6 +15,7 @@ import {
   type SagittalAngles,
 } from './kinematics.ts';
 import { LM } from './landmarks.ts';
+import { estimateOutOfPlane, markObliqueCycles } from './out-of-plane.ts';
 import {
   frontalMetrics,
   meanCurve,
@@ -25,13 +26,24 @@ import {
 } from './metrics.ts';
 import { buildTrack, DEFAULTS, qualityReport, type Track } from './preprocess.ts';
 import { angle3, mean, sd } from './signal.ts';
-import type { GaitAnalysis, GaitCycle, GaitMetric, GaitRecordingInput, PerryPhaseId, Side } from './types.ts';
+import type {
+  GaitAnalysis,
+  GaitCycle,
+  GaitMetric,
+  GaitRecordingInput,
+  OutOfPlaneReport,
+  PerryPhaseId,
+  Side,
+} from './types.ts';
 
 export interface PreparedRecording {
   readonly input: GaitRecordingInput;
   readonly track: Track;
   readonly ctx: MetricContext;
   readonly standing: readonly number[];
+  /** Vue latérale : facteur de la composante avant par trame (1 / raccourcissement, ADR 0010) ; absent = 2D brut. */
+  readonly fwd?: readonly number[];
+  readonly outOfPlane?: OutOfPlaneReport;
 }
 
 function standingFrames(track: Track, standingS: number): number[] {
@@ -54,14 +66,23 @@ export function prepareRecording(input: GaitRecordingInput): PreparedRecording {
     scaleObject: opts.scaleObject,
   });
   const ev = detectEvents(track, input.view);
-  const cycles = segmentCycles(track, ev.events);
+  let cycles = segmentCycles(track, ev.events);
   let sagittal: { L: SagittalAngles; R: SagittalAngles } | undefined;
   let frontal: FrontalAngles | undefined;
   let frontalOffsets: MetricContext['frontalOffsets'];
+  let fwd: number[] | undefined;
+  let outOfPlane: OutOfPlaneReport | undefined;
   if (isSagittal(input.view)) {
     const d = ev.direction || 1;
+    // inclinaison du plan de marche par rapport à la caméra (trajectoire oblique) : correction et marquage des cycles
+    const aspect = opts.imageAspect ?? DEFAULTS.imageAspect;
+    const est = estimateOutOfPlane(track, input.frames, input.view, standing, aspect, opts.outOfPlane);
+    const marked = markObliqueCycles(track, cycles, est, standing, aspect, opts.outOfPlane);
+    cycles = marked.cycles;
+    outOfPlane = marked.report;
+    if (outOfPlane.corrected) fwd = est.c.map((c) => 1 / c);
     const mk = (s: Side): SagittalAngles => {
-      const raw = rawSagittal(track, s, d);
+      const raw = rawSagittal(track, s, d, fwd);
       return applyOffsets(raw, offsetsFrom(raw, standing));
     };
     sagittal = { L: mk('L'), R: mk('R') };
@@ -91,7 +112,7 @@ export function prepareRecording(input: GaitRecordingInput): PreparedRecording {
     ...(frontal ? { frontal } : {}),
     ...(frontalOffsets ? { frontalOffsets } : {}),
   };
-  return { input, track, ctx, standing };
+  return { input, track, ctx, standing, ...(fwd ? { fwd } : {}), ...(outOfPlane ? { outOfPlane } : {}) };
 }
 
 /** Rotation pelvienne transverse à partir des repères « monde » (z MediaPipe) : estimation, faible confiance. */
@@ -149,6 +170,30 @@ export function analyzeGait(input: GaitRecordingInput): GaitAnalysis {
   }
   if (!isSagittal(input.view))
     warnings.push('Vue frontale/postérieure : événements et mesures = estimations (aucune validation 2D publiée).');
+  const oop = p.outOfPlane;
+  let shownMetrics = metrics;
+  if (oop) {
+    const total = oop.cycles.length;
+    if (oop.obliqueCycles > 0) {
+      warnings.push(
+        `Trajectoire oblique : ${oop.obliqueCycles}/${total} cycle(s) non parallèle(s) à la caméra (> ${oop.warnDeg}°)` +
+          (oop.excluded ? ', exclus' : ', marqués') +
+          ' — marcher parallèlement à la caméra, bien de profil (ADR 0010).',
+      );
+      // angles sagittaux : confiance réduite au prorata des cycles obliques conservés
+      if (!oop.excluded && total > 0) {
+        const k = 1 - (0.5 * oop.obliqueCycles) / total;
+        shownMetrics = metrics.map((m) =>
+          m.unit === '°' && m.id !== 'pelvic_rotation'
+            ? { ...m, confidence: Math.round(m.confidence * k * 1000) / 1000 }
+            : m,
+        );
+      }
+    } else if (oop.corrected && oop.planeDeg !== null)
+      warnings.push(
+        `Plan de marche incliné d'environ ${oop.planeDeg.toFixed(0)}° par rapport à la caméra : angles sagittaux corrigés (ADR 0010).`,
+      );
+  }
   return {
     view: input.view,
     patient: input.patient,
@@ -157,9 +202,10 @@ export function analyzeGait(input: GaitRecordingInput): GaitAnalysis {
     walkingDirection: ctx.direction,
     events: ctx.events,
     cycles: ctx.cycles,
-    metrics,
+    metrics: shownMetrics,
     curves,
     warnings,
+    ...(oop ? { outOfPlane: oop } : {}),
   };
 }
 
@@ -191,11 +237,13 @@ export interface CustomAngleResult {
 
 export function measureCustomAngle(p: PreparedRecording, def: CustomAngleDefinition): CustomAngleResult {
   const { track } = p;
+  // composante avant corrigée de l'inclinaison du plan de marche (vue latérale, ADR 0010) ; 1 = 2D brut
+  const k = (i: number): number => p.fwd?.[i] ?? 1;
   const series = track.t.map((_, i) =>
     angle3(
-      { x: track.X[def.a]![i]!, y: track.Y[def.a]![i]! },
-      { x: track.X[def.b]![i]!, y: track.Y[def.b]![i]! },
-      { x: track.X[def.c]![i]!, y: track.Y[def.c]![i]! },
+      { x: track.X[def.a]![i]! * k(i), y: track.Y[def.a]![i]! },
+      { x: track.X[def.b]![i]! * k(i), y: track.Y[def.b]![i]! },
+      { x: track.X[def.c]![i]! * k(i), y: track.Y[def.c]![i]! },
     ),
   );
   const off = def.reference === 'fromStanding' ? mean(p.standing.map((i) => series[i]!)) : 0;

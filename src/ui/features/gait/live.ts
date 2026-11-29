@@ -255,7 +255,12 @@ export type DirectionIssue = 'toward' | 'away' | 'sideways' | null;
  * postérieure = il s'éloigne (tronc qui rapetisse) ; latérale = il se déplace latéralement dans l'image.
  * `first` : échantillon au début de la marche, `now` : échantillon courant (≥ ~1 s plus tard).
  */
-export function walkingDirectionIssue(view: GaitView, first: TorsoSample, now: TorsoSample): DirectionIssue {
+export function walkingDirectionIssue(
+  view: GaitView,
+  first: TorsoSample,
+  now: TorsoSample,
+  oblique?: { readonly aspect: number; readonly maxDeg?: number; readonly focalRatio?: number },
+): DirectionIssue {
   if (view === 'frontal' || view === 'posterior') {
     const ratio = now.torso / first.torso;
     if (view === 'frontal' && ratio < 0.97) return 'toward';
@@ -263,7 +268,20 @@ export function walkingDirectionIssue(view: GaitView, first: TorsoSample, now: T
     return null;
   }
   const dx = Math.abs(now.cx - first.cx) / first.torso;
-  return dx < 0.15 && Math.abs(now.torso / first.torso - 1) > 0.08 ? 'sideways' : null;
+  if (dx < 0.15 && Math.abs(now.torso / first.torso - 1) > 0.08) return 'sideways';
+  // Vue latérale : trajectoire oblique (ADR 0010). Profondeur relative = tronc de départ / tronc courant ; position
+  // latérale = (x − centre) / focale × profondeur (focale supposée, fraction du grand côté de l'image).
+  if (oblique) {
+    const f = (oblique.focalRatio ?? 0.73) * Math.max(oblique.aspect, 1);
+    const c = oblique.aspect / 2;
+    const z0 = 1,
+      z1 = first.torso / now.torso;
+    const x0 = ((first.cx - c) / f) * z0,
+      x1 = ((now.cx - c) / f) * z1;
+    const deg = (Math.atan2(Math.abs(z1 - z0), Math.abs(x1 - x0)) * 180) / Math.PI;
+    if (Math.hypot(x1 - x0, z1 - z0) > 0.05 && deg > (oblique.maxDeg ?? 25)) return 'sideways';
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------------------------------- Tampon de trames

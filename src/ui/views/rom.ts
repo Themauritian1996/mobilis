@@ -10,7 +10,8 @@ import { tr } from '../components/l10n.ts';
 import { measure, planeRatio, jointIdx } from '../../../www/js/data/romtests.js';
 import type * as Coach from '../../../www/js/coach.js';
 import * as store from '../../../www/js/store.js';
-import { loadPose, drawSkeleton } from '../../../www/js/pose.js';
+import { loadPose, drawSkeleton, SegmentCalibrator } from '../../../www/js/pose.js';
+import { trueLengths } from '../../vision/out-of-plane.ts';
 import { loadHands, detectHands, pickHand, drawHand } from '../../../www/js/hand.js';
 import {
   canvasSize,
@@ -507,6 +508,8 @@ export async function viewRom(
   const smooth = new LandmarkSmoother();
   const hsmooth = new LandmarkSmoother();
   const guard = new SubjectGuard();
+  // longueurs vraies des segments (station debout) : correction des angles hors plan (ADR 0010)
+  const segCal = new SegmentCalibrator();
   let lmk: Awaited<ReturnType<typeof loadPose>> | null = null;
   let wake: WakeLockSentinel | null = null;
 
@@ -815,6 +818,7 @@ export async function viewRom(
     smooth.reset();
     hsmooth.reset();
     guard.reset();
+    segCal.reset();
     return true;
   }
   function stopCam(): void {
@@ -1293,17 +1297,25 @@ export async function viewRom(
       if (!gd.jumped) startStep(now, lm);
       return;
     }
+    if (lm && !gd.jumped) segCal.add(lm, V.fw, V.fh);
     if (S.stage !== 'measure' || gd.jumped || !S.det) return;
-    const f = lm ? { lm, w: V.fw, h: V.fh, world, hand: hand ? { lm: hand.lm, world: hand.world } : null } : null;
+    const seg = lm && segCal.ready ? trueLengths(lm, V.fw, V.fh, segCal.ratios()) : null;
+    const f = lm ? { lm, w: V.fw, h: V.fh, world, seg, hand: hand ? { lm: hand.lm, world: hand.world } : null } : null;
     const r = f
       ? (
           measure as (
             id: string,
             fr: unknown,
             sd: string | null,
-          ) => { deg: number; vis: number; q?: number; draw?: ArcDraw } | null
+          ) => { deg: number; vis: number; q?: number; draw?: ArcDraw; outOfPlane?: boolean } | null
         )(T.id ?? '', f, sd)
       : null;
+    // segment trop incliné hors du plan de la caméra : consigne (la confiance de la mesure est déjà réduite)
+    if (r?.outOfPlane) {
+      const k = T.view === 'side' ? 'pl_turnSide' : 'turnFront';
+      showCue(t(k), 'bad');
+      if (voicer.offer('oop', t(k), now)) say(t(k), { interrupt: false });
+    }
     if (!r || !lm) {
       S.det.push({ t: now, deg: NaN, vis: 0 });
       $('#rdeg').textContent = '–';

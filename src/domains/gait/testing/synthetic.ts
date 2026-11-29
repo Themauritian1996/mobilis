@@ -65,6 +65,13 @@ export interface SyntheticParams {
    * l'oscillation (pondération sin²), null = calendrier de l'angle du pied seul.
    */
   readonly swingAnkle: SideParams<number | null>;
+  /**
+   * Vue latérale seulement : trajectoire oblique (°), le sens de marche tourne vers la caméra (> 0) autour de la
+   * verticale passant par le milieu du parcours (ADR 0010). 0 = parallèle au plan de la caméra (défaut).
+   */
+  readonly walkYawDeg?: number;
+  /** Ajoute des `worldLandmarks` (mètres, axes caméra, centrés sur les hanches) avec ce bruit gaussien (m). */
+  readonly world?: { readonly noiseXY: number; readonly noiseZ: number } | null;
 }
 
 export const NORMAL_PARAMS: SyntheticParams = {
@@ -425,15 +432,31 @@ export function generateGait(input: Partial<SyntheticParams> = {}): { frames: Ga
   const midW = (pelvisW(ts) + pelvisW(dur)) / 2;
   const frontCam = pelvisW(dur) + 2.2;
   const backCam = pelvisW(0) - 2.2;
+  const yaw = ((sagittal ? (p.walkYawDeg ?? 0) : 0) * Math.PI) / 180;
+  /** Coordonnées caméra (m) : X → droite, Y ↓ (par rapport à la hauteur de caméra), Z → profondeur. */
+  const camXYZ = (q: V3): { X: number; Y: number; Z: number } => {
+    let X: number;
+    let Z: number;
+    if (p.view === 'sagittal-left' || p.view === 'sagittal-right') {
+      const k = p.view === 'sagittal-left' ? 1 : -1;
+      const x0 = k * (q.w - midW);
+      const z0 = -k * q.lat;
+      X = x0 * Math.cos(yaw) + k * z0 * Math.sin(yaw);
+      Z = D - k * x0 * Math.sin(yaw) + z0 * Math.cos(yaw);
+    } else if (p.view === 'frontal') {
+      Z = frontCam - q.w;
+      X = q.lat;
+    } else {
+      Z = q.w - backCam;
+      X = -q.lat;
+    }
+    return { X, Y: -(q.up - camH), Z };
+  };
   const project = (q: V3): { x: number; y: number; depth: number } => {
     let X: number;
     let Z: number;
-    if (p.view === 'sagittal-left') {
-      Z = D - q.lat;
-      X = q.w - midW;
-    } else if (p.view === 'sagittal-right') {
-      Z = D + q.lat;
-      X = -(q.w - midW);
+    if (p.view === 'sagittal-left' || p.view === 'sagittal-right') {
+      ({ X, Z } = camXYZ(q));
     } else if (p.view === 'frontal') {
       Z = frontCam - q.w;
       X = q.lat;
@@ -451,6 +474,12 @@ export function generateGait(input: Partial<SyntheticParams> = {}): { frames: Ga
     const u1 = Math.max(1e-12, rnd());
     return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * rnd());
   };
+  // bruit des worldLandmarks : générateur séparé (les repères image restent identiques avec ou sans « monde »)
+  const wrnd = mulberry32(p.seed + 7919);
+  const wgauss = (): number => {
+    const u1 = Math.max(1e-12, wrnd());
+    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * wrnd());
+  };
   const near: Side | null = p.view === 'sagittal-left' ? 'L' : p.view === 'sagittal-right' ? 'R' : null;
   const farIdx = near === 'L' ? [26, 28, 30, 32] : near === 'R' ? [25, 27, 29, 31] : [];
   let dropUntil = -1;
@@ -460,15 +489,25 @@ export function generateGait(input: Partial<SyntheticParams> = {}): { frames: Ga
       dropUntil = i + 1 + Math.floor(rnd() * 3);
       dropIdx = farIdx[Math.floor(rnd() * farIdx.length)]!;
     }
-    return {
-      t: times[i]! * 1000,
-      landmarks: pts.map((q, k) => {
-        const pr = project(q);
-        const far = farIdx.includes(k);
-        const visibility = i <= dropUntil && k === dropIdx ? 0.2 : far ? 0.8 : 0.95;
-        return { x: pr.x + p.noise * gauss(), y: pr.y + p.noise * gauss(), z: 0, visibility };
-      }),
-    };
+    const landmarks = pts.map((q, k) => {
+      const pr = project(q);
+      const far = farIdx.includes(k);
+      const visibility = i <= dropUntil && k === dropIdx ? 0.2 : far ? 0.8 : 0.95;
+      return { x: pr.x + p.noise * gauss(), y: pr.y + p.noise * gauss(), z: 0, visibility };
+    });
+    if (!p.world) return { t: times[i]! * 1000, landmarks };
+    const W = p.world;
+    const c = pts.map(camXYZ);
+    const hl = c[23]!,
+      hr = c[24]!;
+    const o = { X: (hl.X + hr.X) / 2, Y: (hl.Y + hr.Y) / 2, Z: (hl.Z + hr.Z) / 2 };
+    const worldLandmarks = c.map((q) => ({
+      x: q.X - o.X + W.noiseXY * wgauss(),
+      y: q.Y - o.Y + W.noiseXY * wgauss(),
+      z: q.Z - o.Z + W.noiseZ * wgauss(),
+      visibility: 0.9,
+    }));
+    return { t: times[i]! * 1000, landmarks, worldLandmarks };
   });
 
   // Vérité terrain.

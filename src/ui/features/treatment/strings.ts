@@ -922,6 +922,14 @@ export const STRINGS: FeatureStrings = {
     '请侧身。',
   ),
   cueStill: s('Ne bougez plus.', 'Hold still.', 'No se mueva.', 'Não se mexa.', 'لا تتحرك.', '请保持静止。'),
+  cueParallel: s(
+    'Restez parallèle à la caméra : bras bien de profil.',
+    'Stay parallel to the camera: arm side-on.',
+    'Quédese paralelo a la cámara: brazo de perfil.',
+    'Fique paralelo à câmera: braço de perfil.',
+    'ابقَ موازيًا للكاميرا: الذراع من الجانب.',
+    '请与摄像头保持平行：手臂侧对镜头。',
+  ),
   cueDone: s(
     'Coude mesuré à {deg} degrés.',
     'Elbow measured at {deg} degrees.',

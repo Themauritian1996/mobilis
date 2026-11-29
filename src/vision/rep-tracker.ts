@@ -1,6 +1,17 @@
 // Métriques biomécaniques (angles, distances, mesures de la main) calculées sur les points de pose, et compteur de
 // répétitions / maintien (Tracker). Fonctions pures et machine à états : aucune dépendance au navigateur.
-import type { BodyKey, BodyPx, PxPoint } from './pose.ts';
+import { BODY_INDEX, type BodyKey, type BodyPx, type PxPoint } from './pose.ts';
+import {
+  interiorOf,
+  robustAngle,
+  segmentOf,
+  withOutOfPlane,
+  type DepthSources,
+  type OutOfPlaneConfig,
+  type RobustAngle,
+  type TrueLengths,
+  type V3,
+} from './out-of-plane.ts';
 
 const isNil = (x: unknown): x is null | undefined => x === null || x === undefined;
 
@@ -22,8 +33,20 @@ interface HandData {
   hand3?: readonly HandPt[] | null;
 }
 
+/** Sources 3D facultatives du corps (ADR 0010) : sans elles, toutes les mesures restent strictement 2D. */
+export interface BodyDepth {
+  /** 33 worldLandmarks MediaPipe (mètres, centrés sur les hanches). */
+  world?: readonly (V3 | null | undefined)[] | null;
+  /** z normalisé MediaPipe des 33 repères (signe de la profondeur). */
+  lmz?: readonly (number | null | undefined)[] | null;
+  /** Longueurs vraies des segments (pixels) : calibration debout (SegmentCalibrator + trueLengths). */
+  seg?: TrueLengths | null;
+  /** Seuils de la correction hors plan. */
+  oop?: Partial<OutOfPlaneConfig> | null;
+}
+
 /** Image analysée : points du corps en pixels, plus la main pour les exercices de la main. */
-export type Frame = BodyPx & HandData;
+export type Frame = BodyPx & HandData & BodyDepth;
 /** Pour les exercices de la main, seuls les points de la main sont fournis. */
 export type HandOnlyFrame = HandData & { hand: readonly HandPt[] };
 export type PoseInput = Frame | HandOnlyFrame;
@@ -112,6 +135,50 @@ function angle(a: PxPoint, b: PxPoint, c: PxPoint): number {
   return deg(Math.acos(Math.max(-1, Math.min(1, (v1.x * v2.x + v1.y * v2.y) / d))));
 }
 
+// ---------- Angles robustes à l'inclinaison hors plan (ADR 0010) ----------
+const depthOf = (p: Frame): DepthSources | null =>
+  p.world || p.seg ? { world: p.world ?? null, z: p.lmz ?? null, lengths: p.seg ?? null } : null;
+const keyOf = (side: SideArg, name: PartName): BodyKey => `${name}${side}` as BodyKey;
+/** Angle intérieur a–b–c (sommet b) robuste, ou null sans sources 3D. */
+function robustJoint(p: Frame, s: SideArg, an: PartName, bn: PartName, cn: PartName): RobustAngle | null {
+  const src = depthOf(p);
+  if (!src) return null;
+  const ka = keyOf(s, an),
+    kb = keyOf(s, bn),
+    kc = keyOf(s, cn);
+  const a = p[ka],
+    b = p[kb],
+    c = p[kc];
+  const ia = BODY_INDEX[ka],
+    ib = BODY_INDEX[kb],
+    ic = BODY_INDEX[kc];
+  return robustAngle(
+    [segmentOf({ x: a.x - b.x, y: a.y - b.y }, ib, ia, src), segmentOf({ x: c.x - b.x, y: c.y - b.y }, ib, ic, src)],
+    interiorOf,
+    withOutOfPlane(p.oop),
+  );
+}
+/** Angle intérieur : 2D historique, ou corrigé hors plan quand des sources 3D sont fournies et l'inclinaison notable. */
+function jointAngle(p: Frame, s: SideArg, an: PartName, bn: PartName, cn: PartName): number {
+  const r = robustJoint(p, s, an, bn, cn);
+  return r && r.method !== 'raw' ? r.deg : angle(S(p, s, an), S(p, s, bn), S(p, s, cn));
+}
+const JOINTS: Readonly<Record<string, readonly [PartName, PartName, PartName]>> = {
+  knee: ['hip', 'kn', 'an'],
+  hip: ['sh', 'hip', 'kn'],
+  elbow: ['sh', 'el', 'wr'],
+  ankle: ['kn', 'an', 'ft'],
+  bodyLine: ['sh', 'hip', 'an'],
+  armElev: ['hip', 'sh', 'el'],
+};
+/** Qualité hors plan de la mesure articulaire `name` (null : mesure non angulaire ou sans sources 3D). */
+export function metricOutOfPlane(name: string, input: PoseInput, side?: SideArg): RobustAngle | null {
+  const j = JOINTS[name];
+  const p = input as Frame;
+  if (!j || p.hand || !depthOf(p)) return null;
+  return robustJoint(p, side ?? visibleSide(p), j[0], j[1], j[2]);
+}
+
 function ctx(p: Frame): Ctx {
   const sh = mid(p.shL, p.shR),
     hip = mid(p.hipL, p.hipR),
@@ -151,13 +218,13 @@ const FINGER_METRICS = new Set(['hPinch', 'hClose', 'hThumbAbd']);
 
 // ---------- Métriques ----------
 const M = {
-  knee: (p: Frame, s: SideArg): number => angle(S(p, s, 'hip'), S(p, s, 'kn'), S(p, s, 'an')),
-  hip: (p: Frame, s: SideArg): number => angle(S(p, s, 'sh'), S(p, s, 'hip'), S(p, s, 'kn')),
+  knee: (p: Frame, s: SideArg): number => jointAngle(p, s, 'hip', 'kn', 'an'),
+  hip: (p: Frame, s: SideArg): number => jointAngle(p, s, 'sh', 'hip', 'kn'),
   hipMax: (p: Frame): number => Math.max(M.hip(p, 'L'), M.hip(p, 'R')),
-  elbow: (p: Frame, s: SideArg): number => angle(S(p, s, 'sh'), S(p, s, 'el'), S(p, s, 'wr')),
-  ankle: (p: Frame, s: SideArg): number => angle(S(p, s, 'kn'), S(p, s, 'an'), S(p, s, 'ft')),
-  bodyLine: (p: Frame, s: SideArg): number => angle(S(p, s, 'sh'), S(p, s, 'hip'), S(p, s, 'an')),
-  armElev: (p: Frame, s: SideArg): number => angle(S(p, s, 'hip'), S(p, s, 'sh'), S(p, s, 'el')),
+  elbow: (p: Frame, s: SideArg): number => jointAngle(p, s, 'sh', 'el', 'wr'),
+  ankle: (p: Frame, s: SideArg): number => jointAngle(p, s, 'kn', 'an', 'ft'),
+  bodyLine: (p: Frame, s: SideArg): number => jointAngle(p, s, 'sh', 'hip', 'an'),
+  armElev: (p: Frame, s: SideArg): number => jointAngle(p, s, 'hip', 'sh', 'el'),
   shFlex: (p: Frame, s: SideArg, c: Ctx): number => {
     const sh = S(p, s, 'sh'),
       hip = S(p, s, 'hip'),
@@ -430,6 +497,10 @@ export interface TrackStatus {
   faults?: string[];
   checks?: CheckReading[];
   range?: readonly [number | undefined, number | undefined];
+  /** Segment mesuré trop incliné hors du plan de la caméra (ADR 0010) : consigne « Tournez-vous bien de profil ». */
+  outOfPlane?: boolean;
+  /** Inclinaison hors plan estimée (°). */
+  tiltDeg?: number | null;
 }
 
 export interface TrackSummary {
@@ -585,7 +656,14 @@ export class Tracker {
     return v;
   }
 
+  /** Analyse une image ; avec des sources 3D (worldLandmarks, longueurs calibrées), signale l'inclinaison hors plan. */
   update(input: PoseInput, t: number): TrackStatus {
+    const st = this.step(input, t);
+    const q = metricOutOfPlane(this.spec.metric, input, this.side);
+    return q && q.tiltDeg !== null ? { ...st, outOfPlane: q.outOfPlane, tiltDeg: q.tiltDeg } : st;
+  }
+
+  private step(input: PoseInput, t: number): TrackStatus {
     const p = input as Frame;
     const dt = this.lastT ? Math.min(0.2, (t - this.lastT) / 1000) : 0;
     this.lastT = t;

@@ -108,6 +108,16 @@ describe('sens de marche', () => {
     expect(walkingDirectionIssue('posterior', a, b)).toBe('away');
     expect(walkingDirectionIssue('posterior', b, a)).toBeNull();
   });
+  it('vue latérale : trajectoire oblique (> 25°) signalée, marche parallèle acceptée (ADR 0010)', () => {
+    const aspect = 16 / 9;
+    const at = (cx: number, torso: number) => ({ cx, cy: 0.5, torso });
+    // parallèle : se déplace latéralement, taille constante
+    expect(walkingDirectionIssue('sagittal-left', at(0.4, 0.2), at(1.2, 0.2), { aspect })).toBeNull();
+    // oblique : se déplace ET grandit nettement (se rapproche de la caméra)
+    expect(walkingDirectionIssue('sagittal-left', at(0.6, 0.2), at(1.0, 0.25), { aspect })).toBe('sideways');
+    // sans option : comportement historique
+    expect(walkingDirectionIssue('sagittal-left', at(0.6, 0.2), at(1.0, 0.25))).toBeNull();
+  });
 });
 
 describe('consignes et fin automatique', () => {
