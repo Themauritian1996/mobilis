@@ -24,6 +24,10 @@ export interface AccountRecordsDeps {
   /** Adaptateur en ligne pour un compte connecté (null : compte local / Firebase désactivé). */
   readonly remoteFor: (u: RecordsUser) => RecordsRemote | null;
   readonly shareTarget: (u: RecordsUser) => Promise<ShareTarget | null | undefined>;
+  /** Clinicien : patients dont il a accepté la demande de transmission (création automatique limitée à eux). */
+  readonly linkedPatients?: (u: RecordsUser) => Promise<ReadonlySet<string> | undefined>;
+  /** Loi 25 : suppression en ligne complémentaire (demande de transmission), avant celle des dossiers. */
+  readonly eraseRemoteExtra?: (u: RecordsUser) => Promise<void>;
   /** Drapeau `gait` : sans lui, rien ne part en ligne. */
   readonly enabled: () => boolean;
   readonly now?: () => string;
@@ -58,6 +62,7 @@ export function createAccountRecords(d: AccountRecordsDeps): AccountRecords {
       uid: u ? (u.local ? 'local' : u.uid) : 'anon',
       remote,
       ...(u && remote ? { shareTarget: () => d.shareTarget(u) } : {}),
+      ...(u && remote && d.linkedPatients ? { linkedPatients: () => d.linkedPatients!(u) } : {}),
       enabled: d.enabled,
       ...(d.now ? { now: d.now } : {}),
       ...(d.autoSyncMs !== undefined ? { autoSyncMs: d.autoSyncMs } : {}),
@@ -98,6 +103,8 @@ export function createAccountRecords(d: AccountRecordsDeps): AccountRecords {
     isForeign: (c, id) => current().isForeign(c, id),
     async eraseMine(opts) {
       try {
+        const u = d.currentUser();
+        if (opts.remote && u && !u.local && d.eraseRemoteExtra && d.remoteFor(u)) await d.eraseRemoteExtra(u);
         return await current().eraseAll(opts);
       } catch (e) {
         throw new AppError('records_erase_failed', 'Suppression des dossiers impossible', { cause: e });

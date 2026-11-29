@@ -8,7 +8,8 @@ import { speakRich, cueText } from '../../../www/js/coach.js';
 import { state, go, profile } from '../app-state.ts';
 import { esc } from '../components/html.ts';
 import { featureNavHtml, gaitOn } from '../features/patients/nav-entries.ts';
-import { eraseRecordsForErase, setGaitFlag } from '../features/patients/settings.ts';
+import { ERASE_ONLINE_FAILED, eraseRecordsForErase, setGaitFlag } from '../features/patients/settings.ts';
+import { AppError } from '../../core/errors.ts';
 import { tp } from '../features/patients/strings.ts';
 import { icon } from '../components/icons.ts';
 import { toast } from '../components/toast.ts';
@@ -310,6 +311,8 @@ export function viewProfile(): void {
       } catch (e) {
         console.warn(e);
         cd.disabled = false;
+        // Dossiers cliniques v2 non supprimés en ligne (hors réseau) : rien d'autre n'a été effacé, l'utilisateur réessaie.
+        if (e instanceof AppError && e.code === ERASE_ONLINE_FAILED) return toast(tp('eraseOnlineFail'), 8000);
         return toast(t('cloudDelErr'), 5000);
       }
       applyTheme();

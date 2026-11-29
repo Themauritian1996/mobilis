@@ -65,13 +65,30 @@ export interface LegacyCloudRepo {
   getRx(code: string): Promise<CloudDoc | null>;
   putRx(code: string, data: CloudDoc): Promise<void>;
   patchRx(code: string, patch: CloudDoc): Promise<void>;
-  removeRx(code: string): Promise<void>;
+  /** Supprime le programme ; avec `by`, aussi les demandes de transmission v2 qui lui sont adressées. */
+  removeRx(code: string, by?: string): Promise<void>;
   /** Programmes créés par ce compte, du plus récent au plus ancien, avec le suivi partagé par les patients (`patients`). */
   listRx(uid: string): Promise<CloudDoc[]>;
   putProgress(code: string, uid: string, summary: CloudDoc): Promise<void>;
 }
 
 export function createLegacyCloudRepo(load: FirebaseLoader): LegacyCloudRepo {
+  // v2 : demandes de transmission adressées à `by` pour le programme `code` (noms de patients) — supprimées avec le
+  // programme. Échec autre que réseau (règles v1 seules) : ignoré, comme pour le suivi.
+  const removeLinks = async (code: string, by: string): Promise<number> => {
+    const { db, m } = await load();
+    let n = 0;
+    try {
+      const ls = await m.getDocs(m.query(m.collection(db, 'rx', code, 'links'), m.where('by', '==', by)));
+      for (const l of ls.docs) {
+        await m.deleteDoc(l.ref);
+        n++;
+      }
+    } catch (e) {
+      if (isNetworkError(e)) throw e;
+    }
+    return n;
+  };
   return {
     async readUser(uid) {
       const { db, m } = await load();
@@ -102,6 +119,12 @@ export function createLegacyCloudRepo(load: FirebaseLoader): LegacyCloudRepo {
         } catch (e) {
           if (isNetworkError(e)) throw e;
         }
+        // v2 : demande de transmission du dossier (rx/{code}/links/{uid}).
+        try {
+          await m.deleteDoc(m.doc(db, 'rx', rxCode, 'links', uid));
+        } catch (e) {
+          if (isNetworkError(e)) throw e;
+        }
       }
       const qs = await m.getDocs(m.collection(db, 'users', uid, 'sessions'));
       for (const d of qs.docs) {
@@ -121,6 +144,7 @@ export function createLegacyCloudRepo(load: FirebaseLoader): LegacyCloudRepo {
           } catch {
             /* suivi illisible : le programme est quand même supprimé */
           }
+          n += await removeLinks(code, uid);
           await m.deleteDoc(d.ref);
           n++;
         }
@@ -144,8 +168,9 @@ export function createLegacyCloudRepo(load: FirebaseLoader): LegacyCloudRepo {
       const { db, m } = await load();
       await m.setDoc(m.doc(db, 'rx', code), patch, { merge: true });
     },
-    async removeRx(code) {
+    async removeRx(code, by) {
       const { db, m } = await load();
+      if (by) await removeLinks(code, by);
       await m.deleteDoc(m.doc(db, 'rx', code));
     },
     async listRx(uid) {

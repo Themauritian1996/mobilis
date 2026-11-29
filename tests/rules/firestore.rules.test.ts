@@ -437,6 +437,23 @@ describe('audit #10 — connaître le code ne suffit pas', () => {
     await assertSucceeds(c.doc(`assessments/${PAT}_a1`).get());
   });
 
+  it('formes exactes de l’adaptateur (createFirestoreRxLinks) : demande, réponse en setDoc merge, liste', async () => {
+    await assertSucceeds(
+      as(PAT).doc(`rx/${CODE}/links/${PAT}`).set({ by: CLIN, status: 'pending', requestedAt: NOW, displayName: 'A' }),
+    );
+    await assertSucceeds(
+      as(CLIN).doc(`rx/${CODE}/links/${PAT}`).set({ status: 'approved', decidedAt: NOW }, { merge: true }),
+    );
+    await assertSucceeds(as(CLIN).collection(`rx/${CODE}/links`).where('by', '==', CLIN).get());
+    // Réponse sur une demande inexistante (merge = création) → refusée.
+    await assertFails(
+      as(CLIN).doc(`rx/${CODE}/links/${PAT2}`).set({ status: 'approved', decidedAt: NOW }, { merge: true }),
+    );
+    // Suppression du programme par le clinicien (store.removeRx) : ses demandes d'abord, puis le programme.
+    await assertSucceeds(as(CLIN).doc(`rx/${CODE}/links/${PAT}`).delete());
+    await assertSucceeds(as(CLIN).doc(`rx/${CODE}`).delete());
+  });
+
   it('refus ou révocation → nouveau partage refusé, retrait toujours permis', async () => {
     await approved();
     await assertSucceeds(put(as(PAT), 'assessments', PAT, 'a1', shared()));

@@ -1,7 +1,7 @@
 /**
  * Faux Firestore des dossiers v2 POUR LES TESTS : mêmes requêtes que l'adaptateur (propriétaire / partage) et mêmes
  * contrôles que firestore.rules (propriétaire seul en écriture, id `<ownerUid>_<id>`, partage limité à l'auteur du
- * programme `rx/{sharedVia}`, fiche patient partageable seulement si id = uid). Aucun réseau.
+ * programme `rx/{sharedVia}` qui a accepté la demande du patient, fiche patient partageable seulement si id = uid). Aucun réseau.
  */
 import type { CollectionName } from '../../../core/types/clinical.ts';
 import { decodeFromCloud, encodeForCloud, remoteDocId, type RecordsRemote, type RemoteRecord } from './remote.ts';
@@ -10,7 +10,8 @@ export class Denied extends Error {
   readonly code = 'permission-denied';
 }
 
-export function createFakeCloud(rx: Record<string, { by: string }> = {}) {
+/** `rx[code].approved` : patients dont l'auteur a accepté la demande `rx/{code}/links/{uid}` (firestore.rules). */
+export function createFakeCloud(rx: Record<string, { by: string; approved?: readonly string[] }> = {}) {
   const docs = new Map<string, Record<string, unknown>>(); // `${col}/${docId}` → document encodé
   const state = { offline: false, writes: 0 };
   const net = (): void => {
@@ -23,6 +24,7 @@ export function createFakeCloud(rx: Record<string, { by: string }> = {}) {
     if (!sw.length) return true;
     if (sw.length !== 1 || sw[0] === uid || typeof d['sharedVia'] !== 'string') return false;
     if (rx[d['sharedVia']]?.by !== sw[0]) return false;
+    if (!rx[d['sharedVia']]?.approved?.includes(uid)) return false; // demande acceptée par le clinicien
     return col !== 'patients' || d['id'] === uid;
   };
   const as = (uid: string): RecordsRemote => ({

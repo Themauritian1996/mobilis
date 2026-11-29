@@ -28,6 +28,11 @@ export interface SyncedRecordsOptions {
   readonly remote: RecordsRemote | null;
   /** Destinataire du partage (patient lié à un clinicien) ; `undefined` = inconnu (hors ligne) → partage inchangé. */
   readonly shareTarget?: () => Promise<ShareTarget | null | undefined>;
+  /**
+   * Clinicien : patients dont il a accepté la demande de transmission (`rx/{code}/links`). Seuls leurs dossiers sont
+   * créés automatiquement ; `undefined` (inconnu, hors ligne) → aucune création à cette synchronisation.
+   */
+  readonly linkedPatients?: () => Promise<ReadonlySet<string> | undefined>;
   /** Synchronisation permise (drapeau `gait`) ; sinon les données restent sur l'appareil. */
   readonly enabled?: () => boolean;
   readonly now?: () => string;
@@ -268,11 +273,14 @@ export function createSyncedRecords(o: SyncedRecordsOptions): SyncedRecords {
       }
       // 3. Création automatique des dossiers chez le clinicien.
       let dismissed: Record<string, string> = { ...(store.meta().dismissed ?? {}) };
+      const linked = o.linkedPatients ? await o.linkedPatients() : null;
+      const fromLinked = <T extends { ownerUid: string }>(xs: readonly T[]): T[] =>
+        linked === null ? [...xs] : linked === undefined ? [] : xs.filter((x) => linked.has(x.ownerUid));
       const toCreate = planAutoCreate({
         uid,
         now: now(),
-        sharedPatients,
-        sharedDocs,
+        sharedPatients: fromLinked(sharedPatients),
+        sharedDocs: fromLinked(sharedDocs),
         ownPatientIds: new Set(store.own('patients').map((e) => String(e.doc['id']))),
         dismissed,
       });
