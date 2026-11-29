@@ -37,6 +37,15 @@ function standing(over: Partial<Record<BodyKey, { x: number; y: number }>> = {})
   return p;
 }
 
+/** Même personne vue de profil (épaules et hanches superposées) : les plans « side » exigent cette orientation. */
+const profile = (over: Partial<Record<BodyKey, { x: number; y: number }>> = {}): Frame =>
+  standing({
+    shL: { x: 100, y: 50 }, shR: { x: 103, y: 50 }, hipL: { x: 100, y: 110 }, hipR: { x: 103, y: 110 },
+    earL: { x: 98, y: 22 }, earR: { x: 100, y: 22 }, nose: { x: 108, y: 22 },
+    knL: { x: 100, y: 150 }, anL: { x: 100, y: 190 },
+    ...over,
+  }); // prettier-ignore
+
 describe('metric', () => {
   it('jambe tendue : genou et hanche à 180°', () => {
     const p = standing();
@@ -123,7 +132,7 @@ describe('Tracker : répétitions', () => {
   };
   const knee = (deg: number): Frame => {
     const a = (deg * Math.PI) / 180;
-    return standing({ anL: { x: 85 + 40 * Math.sin(a), y: 150 - 40 * Math.cos(a) } });
+    return profile({ anL: { x: 100 + 40 * Math.sin(a), y: 150 - 40 * Math.cos(a) } });
   };
   it('calibre puis compte 3 répétitions complètes', () => {
     const reps: number[] = [];
@@ -175,7 +184,7 @@ describe('Tracker : maintien', () => {
       track: { mode: 'hold', planes: { side: { metric: 'knee', min: 160, max: 185, side: 'L' } } },
     };
     const tr = new Tracker(ex, 'side', { side: 'L' });
-    for (let i = 0; i < 150; i++) tr.update(standing(), 33 * (i + 1));
+    for (let i = 0; i < 150; i++) tr.update(profile(), 33 * (i + 1));
     expect(tr.summary().holdSec).toBeGreaterThanOrEqual(3);
   });
 });

@@ -12,6 +12,20 @@ import {
   type TrueLengths,
   type V3,
 } from './out-of-plane.ts';
+import {
+  handFrame3,
+  handFrame3FromAxes,
+  handMotion,
+  handSize2D,
+  knuckleRatio2D,
+  thumbGaps,
+  tipReach,
+  touchedFingers,
+  towardCamera,
+  type HandFrame3,
+  type V3 as V3n,
+} from './hand-kinematics.ts';
+import { MoveMatcher, type MatchExercise } from './movematch.ts';
 
 const isNil = (x: unknown): x is null | undefined => x === null || x === undefined;
 
@@ -84,6 +98,96 @@ export interface CheckSpec {
   readonly max?: number;
   readonly min?: number;
   readonly cue: string;
+  /** Limite au-delà de laquelle la compensation change la nature du mouvement : la répétition n'est pas comptée
+   *  (au lieu d'une simple faute). Par défaut : 2 × `max` pour un contrôle relatif (« doit rester immobile »). */
+  readonly reject?: number;
+}
+
+/** Famille de cinématique de la main (critères de validité d'une répétition, voir VALID_DEFAULTS). */
+export type HandKind = 'wristFE' | 'wristDev' | 'pronSup' | 'thumbOpp' | 'thumbAbd' | 'grip';
+
+/** Critères de validité d'une répétition (une répétition hors critères n'est pas comptée). */
+export interface ValidSpec {
+  /** Famille de cinématique de la main (déduite de la métrique si absente). */
+  readonly hand?: HandKind;
+  /** Rotation hors du plan du mouvement (°, 3D) tolérée… */
+  readonly offAxisMax?: number;
+  /** …et seulement si elle reste inférieure à cette part du mouvement voulu. */
+  readonly offAxisShare?: number;
+  /** Rotation de l'avant-bras (pronation-supination, °, 3D) tolérée pendant un mouvement du poignet. */
+  readonly twistMax?: number;
+  /** Changement de direction de l'axe de la main (°, 3D) toléré pendant la pronation-supination. */
+  readonly swingMax?: number;
+  /** Changement d'orientation de la paume (°, 3D) toléré (opposition, pouce, poing). */
+  readonly turnMax?: number;
+  /** Variation de fermeture des doigts tolérée (|Δ hClose|, fraction de la paume). */
+  readonly closeMax?: number;
+  /** Déplacement du poignet dans l'image toléré (fraction de la taille de la main) : avant-bras immobile. */
+  readonly wristMoveMax?: number;
+  /** 2D seule : variation du rapport largeur des jointures / paume tolérée (rotation de l'avant-bras). */
+  readonly rollMax2D?: number;
+  /** 2D seule : rapport largeur des jointures / paume minimal, en part de celui du départ (main qui se tourne). */
+  readonly rollMin2D?: number;
+  /** Orientation (3D) : |cos| minimal entre l'axe du mouvement et l'axe de la caméra (mouvement vu dans le plan de l'image). */
+  readonly axisCamMin?: number;
+  /** Orientation (3D) : |cos| minimal entre la normale à la paume et l'axe de la caméra (paume face à la caméra). */
+  readonly facingMin?: number;
+  /** Opposition : distance pouce–pulpe maximale pour un contact (fraction de la paume, 3D). */
+  readonly contactMax?: number;
+  /** Opposition : doigts successifs (jamais deux contacts de suite avec le même doigt). */
+  readonly successive?: boolean;
+  /** Poing : fermeture minimale de chaque doigt, en part de la fermeture moyenne (tous les doigts ensemble). */
+  readonly evenMin?: number;
+  /** Durée minimale (s) d'une répétition ; par défaut 0,35 × minRepSec. */
+  readonly minSec?: number;
+  /** Durée maximale (s) d'une répétition (mouvement qui traîne : pas une répétition). */
+  readonly maxSec?: number;
+  /** Corps : contrôle de la forme du mouvement par rapport à la démonstration (movematch). Par défaut : oui. */
+  readonly shape?: boolean;
+}
+
+/** Valeurs par défaut des critères par famille de la main (tableau exercice → critères : src/domains/rehab/rep-criteria.ts).
+ *  Seuils choisis sur la vraie main enregistrée (tests/fixtures/thumb_opp_real.json : contacts réels 0,09–0,28 paume,
+ *  paume qui pivote jusqu'à ~45° pendant l'opposition) et sur le générateur 3D (src/vision/testing/synthetic-hand.ts) ;
+ *  non validés cliniquement (`to_verify`). */
+export const VALID_DEFAULTS: Readonly<Record<HandKind, ValidSpec>> = {
+  wristFE: {
+    offAxisMax: 20,
+    offAxisShare: 0.7,
+    twistMax: 25,
+    // ténodèse : en extension complète, les doigts détendus se plient passivement (Δ fermeture ≈ 0,2–0,3) ; un geste de
+    // saisie ou un poing ferme la main de 0,6–0,8 paume
+    closeMax: 0.4,
+    wristMoveMax: 0.6,
+    rollMax2D: 0.35,
+    axisCamMin: 0.5,
+  },
+  wristDev: {
+    offAxisMax: 20,
+    offAxisShare: 0.7,
+    twistMax: 25,
+    closeMax: 0.3,
+    wristMoveMax: 0.6,
+    rollMax2D: 0.35,
+    axisCamMin: 0.5,
+  },
+  pronSup: { swingMax: 35, closeMax: 0.3, wristMoveMax: 0.6, axisCamMin: 0.5 },
+  thumbOpp: { contactMax: 0.35, successive: true, facingMin: 0.45, turnMax: 55, rollMin2D: 0.55 },
+  thumbAbd: { closeMax: 0.25, facingMin: 0.45, turnMax: 45, rollMin2D: 0.55 },
+  grip: { evenMin: 0.35, facingMin: 0.3, turnMax: 50 },
+};
+const KIND_OF_METRIC: Readonly<Record<string, HandKind>> = {
+  hAxis: 'wristFE',
+  hRoll: 'pronSup',
+  hPinch: 'thumbOpp',
+  hThumbAbd: 'thumbAbd',
+  hClose: 'grip',
+};
+/** Critères de validité effectifs d'un plan de suivi (famille par défaut + surcharges de l'exercice). */
+export function validFor(spec: TrackSpec): ValidSpec & { hand?: HandKind } {
+  const v = spec.valid || {};
+  const kind = v.hand ?? KIND_OF_METRIC[spec.metric];
+  return kind ? { ...VALID_DEFAULTS[kind], ...v, hand: kind } : { ...v };
 }
 
 /** Condition de départ à respecter (« guard »). */
@@ -91,6 +195,8 @@ export interface GuardSpec {
   readonly m: string;
   readonly min?: number;
   readonly max?: number;
+  /** Consigne affichée quand la condition n'est pas respectée. */
+  readonly cue?: string;
 }
 
 /** Suivi caméra d'un exercice dans un plan (voir domains/rehab/data : TrackPlane). */
@@ -115,10 +221,14 @@ export interface TrackSpec {
   readonly smooth?: number;
   readonly calibTol?: number;
   readonly partialMin?: number;
+  /** Critères de validité d'une répétition (voir ValidSpec). */
+  readonly valid?: ValidSpec;
 }
 
 /** Exercice suivi par caméra. */
 export interface TrackedExercise {
+  /** Schéma de la démonstration (contrôle de la forme du mouvement, movematch). */
+  readonly fig?: unknown;
   readonly track: {
     readonly mode: 'reps' | 'hold';
     readonly planes: Readonly<Record<string, TrackSpec>>;
@@ -501,6 +611,22 @@ export interface TrackStatus {
   outOfPlane?: boolean;
   /** Inclinaison hors plan estimée (°). */
   tiltDeg?: number | null;
+  /** Écarts à la cinématique de l'exercice constatés sur cette image (clés de consigne). */
+  issues?: string[];
+  /** Dernier mouvement non valide (non compté), pendant 2 s : clé de consigne. */
+  rejected?: string;
+  /** Nombre de mouvements non valides depuis le début de la série. */
+  invalid?: number;
+}
+
+/** Mouvement assez ample pour être une répétition, mais qui ne respecte pas la cinématique de l'exercice : non compté. */
+export interface RejectRecord {
+  /** Raison = clé de consigne (CUES) : ce qu'il faut corriger. */
+  reason: string;
+  /** Toutes les raisons constatées. */
+  reasons: string[];
+  dur: number;
+  peak: number;
 }
 
 export interface TrackSummary {
@@ -508,16 +634,24 @@ export interface TrackSummary {
   reps: number;
   full: number;
   partial: number;
+  /** Mouvements non valides (non comptés). */
+  invalid: number;
+  /** Nombre de mouvements non valides par raison. */
+  rejected: Record<string, number>;
   holdSec: number;
+  /** Qualité moyenne, les mouvements non valides comptant pour 0 : reflète la proportion de répétitions valides. */
   quality: number | null;
   faults: Record<string, number>;
   reps_detail: RepRecord[];
+  rejects_detail: RejectRecord[];
 }
 
 export interface TrackerOptions {
   romFactor?: number;
   holdTarget?: number;
   onRep?: (rep: RepRecord) => void;
+  /** Mouvement non valide (non compté) : la consigne `rec.reason` est aussi envoyée par onCue. */
+  onReject?: (rec: RejectRecord) => void;
   onCue?: (cue: string) => void;
   side?: Side | null;
   partialMin?: number | boolean | undefined;
@@ -546,6 +680,32 @@ interface Prog {
 }
 
 const noop = (): void => undefined;
+
+/** Fermeture des doigts (hClose : 3D si disponible). */
+const closeOf = (p: Frame): number => metric('hClose', p, null);
+
+/** Main au départ (références des critères de validité). */
+interface HandBase {
+  f3: HandFrame3 | null;
+  close: number;
+  wrist: { x: number; y: number };
+  size: number;
+  kr: number;
+  reach: number[];
+}
+/** Image de la répétition la plus proche du contact (opposition) ou de la fermeture maximale (poing). */
+interface HandPeak {
+  gap: number;
+  /** Opposition : temps (s) de contact avec chaque doigt (index → auriculaire). */
+  touchT: number[];
+  closeDrop: number;
+  reach: number[];
+}
+
+// Une raison de non-validité est retenue si elle est constatée pendant ≥ 30 % du mouvement (et ≥ 0,2 s) : un point qui
+// saute ou une image floue ne suffit pas ; une compensation qui accompagne tout le mouvement, si.
+const ISSUE_SHARE = 0.3,
+  ISSUE_MIN_S = 0.2;
 
 export class Tracker {
   forceSide: Side | null;
@@ -605,16 +765,59 @@ export class Tracker {
   lowPts: [number, number][] = [];
   lowMid = 0;
   voided = 0;
+  // validité de la répétition (cinématique propre à l'exercice)
+  planeKey: string;
+  valid: ValidSpec & { hand?: HandKind };
+  onReject: (rec: RejectRecord) => void;
+  mm: MoveMatcher | null = null;
+  hb: HandBase | null = null;
+  rv: Record<string, number> = {};
+  rvT = 0;
+  hPeak: HandPeak | null = null;
+  lastFinger: number | null = null;
+  rejectLog: RejectRecord[] = [];
+  invalid = 0;
+  rejectedCount: Record<string, number> = {};
+  lastReject: { reason: string; t: number } | null = null;
+  holdBad = 0;
+  lastRepT = -1e9;
+  issuesNow: string[] = [];
+  ckRest: Record<string, number> = {};
+  badPostureT = -1e9;
+  restBad: Record<string, number> = {};
 
   constructor(
     ex: TrackedExercise,
     planeKey: string,
-    { romFactor = 1, holdTarget = 0, onRep = noop, onCue = noop, side = null, partialMin }: TrackerOptions = {},
+    {
+      romFactor = 1,
+      holdTarget = 0,
+      onRep = noop,
+      onReject = noop,
+      onCue = noop,
+      side = null,
+      partialMin,
+    }: TrackerOptions = {},
   ) {
     this.forceSide = side; // 'L' | 'R' : côté travaillé choisi par le patient
     this.ex = ex;
     this.mode = ex.track.mode;
     this.spec = ex.track.planes[planeKey] as TrackSpec;
+    this.planeKey = planeKey;
+    this.valid = validFor(this.spec);
+    this.onReject = onReject;
+    // forme du mouvement comparée à la démonstration (corps, vue du schéma = vue suivie)
+    const fig = ex.fig as { view?: string; frames?: unknown } | null | undefined;
+    if (fig?.frames && (planeKey === 'side' || planeKey === 'front') && (fig.view || 'side') === planeKey) {
+      if (this.valid.shape !== false) {
+        try {
+          const m = new MoveMatcher(ex as unknown as MatchExercise);
+          this.mm = m.usable ? m : null;
+        } catch {
+          this.mm = null; // schéma incomplet : pas de contrôle de forme
+        }
+      }
+    }
     this.rom = romFactor;
     this.holdTarget = holdTarget;
     this.pMin = partialMinFor(ex, this.spec, partialMin);
@@ -658,9 +861,162 @@ export class Tracker {
 
   /** Analyse une image ; avec des sources 3D (worldLandmarks, longueurs calibrées), signale l'inclinaison hors plan. */
   update(input: PoseInput, t: number): TrackStatus {
-    const st = this.step(input, t);
+    this.issuesNow = [];
+    let st = this.step(input, t);
+    if (this.issuesNow.length) st = { ...st, issues: this.issuesNow };
+    if (this.invalid) st = { ...st, invalid: this.invalid };
+    if (this.lastReject && t - this.lastReject.t < 2000) st = { ...st, rejected: this.lastReject.reason };
     const q = metricOutOfPlane(this.spec.metric, input, this.side);
     return q && q.tiltDeg !== null ? { ...st, outOfPlane: q.outOfPlane, tiltDeg: q.tiltDeg } : st;
+  }
+
+  // ---------- Validité de la répétition ----------
+  /** Main de référence (départ) pour les critères de validité. */
+  private handBase(p: Frame): HandBase | null {
+    const h = p.hand;
+    if (!h) return null;
+    const use3 = !!p.hand3;
+    return {
+      f3: p.hand3 ? handFrame3(p.hand3) : null,
+      close: closeOf(p),
+      wrist: { x: (h[0] as HandPt).x, y: (h[0] as HandPt).y },
+      size: handSize2D(h),
+      kr: knuckleRatio2D(h),
+      reach: tipReach(p.hand3 || h, use3),
+    };
+  }
+
+  /** Écarts à la cinématique de l'exercice sur l'image `p` (clés de consigne ; vide = image conforme). */
+  frameIssues(input: PoseInput, side: Side): string[] {
+    const p = input as Frame;
+    const V = this.valid;
+    const out: string[] = [];
+    const add = (k: string): void => {
+      if (!out.includes(k)) out.push(k);
+    };
+    if (p.hand) {
+      const hb = this.hb;
+      if (!hb) return out;
+      const h = p.hand;
+      if (!isNil(V.wristMoveMax) && dist(h[0] as HandPt, hb.wrist) / hb.size > V.wristMoveMax) add('forearmStill');
+      // 2D : la projection d'une main qui sort du plan de l'image change les distances apparentes → tolérance × 1,5 ;
+      // main vue dans l'axe (pronation-supination) : fermeture non mesurable en 2D, critère seulement en 3D
+      const closeTol = p.hand3 ? V.closeMax : V.hand === 'pronSup' ? undefined : (V.closeMax ?? 0) * 1.5;
+      if (!isNil(V.closeMax) && !isNil(closeTol) && Math.abs(closeOf(p) - hb.close) > closeTol)
+        add(V.hand === 'wristFE' || V.hand === 'wristDev' ? 'fingersRelax' : 'fingersStill');
+      const f3 = p.hand3 ? handFrame3(p.hand3) : null;
+      if (f3?.ok && hb.f3?.ok) {
+        const m = handMotion(hb.f3, f3);
+        const share = V.offAxisShare ?? 0.7;
+        if (V.hand === 'wristFE' && !isNil(V.offAxisMax) && Math.abs(m.dev) > V.offAxisMax)
+          if (Math.abs(m.dev) > share * Math.abs(m.flex)) add('wristFlexOnly');
+        if (V.hand === 'wristDev' && !isNil(V.offAxisMax) && Math.abs(m.flex) > V.offAxisMax)
+          if (Math.abs(m.flex) > share * Math.abs(m.dev)) add('wristDevOnly');
+        if (!isNil(V.twistMax) && Math.abs(m.twist) > V.twistMax) add('forearmStill');
+        if (!isNil(V.swingMax) && m.swing > V.swingMax) add('rotateOnly');
+        if (!isNil(V.turnMax) && m.turn > V.turnMax) add('palmToCam');
+        if (!isNil(V.axisCamMin)) {
+          // le mouvement doit se faire dans le plan de l'image : son axe de rotation pointe vers la caméra
+          const axis = V.hand === 'wristFE' ? f3.w : V.hand === 'wristDev' ? f3.n : f3.u;
+          if (towardCamera(axis) < V.axisCamMin)
+            add(V.hand === 'pronSup' ? 'fistToCam' : V.hand === 'wristDev' ? 'handFlatToCam' : 'handSideOn');
+        }
+        if (!isNil(V.facingMin) && towardCamera(f3.n) < V.facingMin) add('palmToCam');
+      } else {
+        // 2D seule (ou points 3D dégénérés) : rotation de la main estimée par la largeur apparente des jointures
+        const kr = knuckleRatio2D(h);
+        if (!isNil(V.rollMax2D) && Math.abs(kr - hb.kr) > V.rollMax2D) add('forearmStill');
+        if (!isNil(V.rollMin2D) && hb.kr > 0.2 && kr < V.rollMin2D * hb.kr) add('palmToCam');
+        // poignet filmé à plat (vu du dessus) au lieu de côté : la flexion se fait vers la caméra, l'angle 2D est faux
+        if (V.hand === 'wristFE' && hb.kr > 0.6) add('handSideOn');
+      }
+      return out;
+    }
+    // Corps : orientation demandée (profil / face) et mesure fiable (inclinaison hors plan, ADR 0010)
+    const pk = this.planeKey;
+    if (pk === 'side' || pk === 'front') {
+      const dp = detectPlane(p);
+      if (pk === 'side' && dp === 'front') add('turnSide');
+      if (pk === 'front' && dp === 'side') add('turnFront');
+      const q = metricOutOfPlane(this.spec.metric, p, side);
+      if (q?.outOfPlane) add(pk === 'front' ? 'turnFront' : 'turnSide');
+    }
+    return out;
+  }
+
+  /** Raisons pour lesquelles la répétition qui se termine n'est pas valide (vide = valide). */
+  private verdict(dur: number, t: number): string[] {
+    const s = this.spec,
+      V = this.valid;
+    const why = Object.entries(this.rv)
+      .filter(([, sec]) => sec >= Math.max(ISSUE_MIN_S, ISSUE_SHARE * this.rvT))
+      .sort((a, b) => b[1] - a[1])
+      .map(([k]) => k);
+    const minSec = V.minSec ?? (s.minRepSec ? 0.35 * s.minRepSec : 0);
+    if (dur < minSec) why.push('slow');
+    const maxSec = V.maxSec ?? 15 + 2.5 * (s.holdTop || 0) + 2 * (s.minRepSec || 1);
+    if ((t - this.moveStart) / 1000 > maxSec) why.push('tooLong');
+    const hp = this.hPeak;
+    if (V.hand === 'thumbOpp' && !isNil(V.contactMax)) {
+      // doigt(s) touché(s) = contact le plus long pendant la répétition (le pouce peut frôler un doigt en passant)
+      const tt = hp?.touchT ?? [];
+      const most = Math.max(0, ...tt);
+      const touched = most > 0 ? tt.map((x, i) => (x >= 0.5 * most ? i : -1)).filter((i) => i >= 0) : [];
+      if (!touched.length) why.push('touchTip');
+      else {
+        const last = this.lastFinger;
+        const cand = V.successive && last !== null ? touched.filter((i) => i !== last) : touched;
+        if (!cand.length) why.push('nextFinger');
+        else {
+          const pick = cand
+            .slice()
+            .sort((a, b) => (last === null ? tt[b]! - tt[a]! : Math.abs(a - last) - Math.abs(b - last)))[0] as number;
+          this.lastFinger = pick;
+        }
+      }
+    }
+    if (V.hand === 'grip' && !isNil(V.evenMin) && hp && this.hb) {
+      const drop = this.hb.reach.map((r0, i) => r0 - (hp.reach[i] ?? r0));
+      const mean = drop.reduce((a, b) => a + b, 0) / drop.length;
+      if (mean > 0.1 && Math.min(...drop) < V.evenMin * mean) why.push('allFingers');
+    }
+    return [...new Set(why)];
+  }
+
+  /** Suit, pendant le mouvement, l'image la plus proche du contact / de la fermeture maximale. */
+  private trackHandPeak(p: Frame, dt: number): void {
+    const h = p.hand;
+    if (!h) return;
+    const use3 = !!p.hand3;
+    const src = p.hand3 || h;
+    const V = this.valid;
+    if (V.hand === 'thumbOpp') {
+      const gaps = thumbGaps(src, use3);
+      const hpk = (this.hPeak ??= { gap: Infinity, touchT: [0, 0, 0, 0], closeDrop: 0, reach: [] });
+      hpk.gap = Math.min(hpk.gap, ...gaps);
+      // une image compte au moins pour 1/30 s (première image du contact : dt peut être nul)
+      for (const i of touchedFingers(gaps, V.contactMax ?? 0.35))
+        hpk.touchT[i] = (hpk.touchT[i] ?? 0) + Math.max(dt, 1 / 30);
+    } else if (V.hand === 'grip' && this.hb) {
+      const reach = tipReach(src, use3);
+      const drop = this.hb.reach.reduce((a, r0, i) => a + r0 - (reach[i] ?? r0), 0) / reach.length;
+      if (!this.hPeak || drop > this.hPeak.closeDrop) this.hPeak = { gap: 0, touchT: [], closeDrop: drop, reach };
+    }
+  }
+
+  private reject(reasons: string[], dur: number): void {
+    const rec: RejectRecord = {
+      reason: reasons[0] as string,
+      reasons,
+      dur: +dur.toFixed(1),
+      peak: +this.peak.toFixed(2),
+    };
+    this.invalid++;
+    this.rejectLog.push(rec);
+    for (const r of reasons) this.rejectedCount[r] = (this.rejectedCount[r] || 0) + 1;
+    this.lastReject = { reason: rec.reason, t: this.lastT };
+    this.onCue(rec.reason);
+    this.onReject(rec);
   }
 
   private step(input: PoseInput, t: number): TrackStatus {
@@ -669,6 +1025,9 @@ export class Tracker {
     this.lastT = t;
     const s = this.spec;
     if (!this.side) this.side = this.forceSide || (p.hand ? 'R' : visibleSide(p));
+
+    // Forme du mouvement comparée à la démonstration : suivie dès la première image (2 s d'observation avant de conclure)
+    if (this.mm && !p.hand) this.mm.update(p, t, { progressing: this.state === 'moving' || t - this.lastRepT < 10000 });
 
     // Calibration : ~0,6 s immobile en position de départ.
     // Fenêtres mesurées en TEMPS (et non en nombre d'images) : même comportement à 30 images/s (ordinateur) qu'à 10–18
@@ -746,6 +1105,7 @@ export class Tracker {
         }
         const base: Base = { L: A((x) => x.L), R: A((x) => x.R), checks: {} };
         this.base = base;
+        this.hb = this.handBase(p);
         // tremblement mesuré au repos (en fraction de l'amplitude visée) : lissage adapté à la caméra et à la lumière
         const span = s.rel ? Math.abs(s.delta as number) * this.rom : Math.abs((s.to ?? 0) - (s.from ?? 0)) * this.rom;
         const sdv = sd(this.side || 'L');
@@ -800,10 +1160,12 @@ export class Tracker {
 
     // Contrôles de qualité
     const faults: string[] = [],
-      checksNow: CheckReading[] = [];
+      checksNow: CheckReading[] = [],
+      rejectNow: string[] = [];
     for (const ck of s.checks || []) {
       let m = metric(ck.m, p, s.both && ck.m === 'kneeValgus' ? null : sideNow);
       if (ck.rel) m -= base.checks[ck.m] ?? 0;
+      const signed = m;
       if (ck.abs) m = Math.abs(m);
       // médiane glissante (5 images) : un point qui saute une image ne déclenche pas de faute
       const hist = (this.ckHist[ck.cue + ck.m] = (this.ckHist[ck.cue + ck.m] || [])
@@ -812,6 +1174,8 @@ export class Tracker {
       if (hist.length) m = hist.slice().sort((x, y) => x - y)[hist.length >> 1] as number;
       const bad = (!isNil(ck.max) && m > ck.max) || (!isNil(ck.min) && m < ck.min);
       const active = this.mode === 'hold' || this.state !== 'rest';
+      // compensation majeure (contrôle avec limite `reject`) tenue ≥ 0,35 s pendant le repos qui précède la répétition
+      if (!isNil(ck.reject) && this.state === 'rest' && bad) this.restBad[ck.cue] = (this.restBad[ck.cue] ?? 0) + dt;
       checksNow.push({
         cue: ck.cue,
         metric: ck.m,
@@ -836,18 +1200,39 @@ export class Tracker {
       }
       this.violation[ck.cue] = bad && active ? (this.violation[ck.cue] || 0) + dt : 0;
       if ((this.violation[ck.cue] as number) >= 0.35) faults.push(ck.cue);
+      // compensation qui change la nature du mouvement : la répétition ne comptera pas
+      const rj = ck.reject ?? (ck.rel && !isNil(ck.max) ? 2 * ck.max : undefined);
+      if (!isNil(rj) && (!isNil(ck.max) ? m > rj : m < rj)) rejectNow.push(ck.cue);
+      // segment qui doit rester immobile (contrôle relatif) : son déplacement PENDANT la répétition, mesuré depuis la
+      // dernière position de repos (la référence de départ peut avoir été reprise dans une autre posture)
+      if (ck.rel && !isNil(ck.max) && Number.isFinite(signed)) {
+        const key = ck.cue + ck.m;
+        if (this.state === 'rest') this.ckRest[key] = signed;
+        else if (!isNil(this.ckRest[key])) {
+          const dev = signed - (this.ckRest[key] as number);
+          if ((ck.abs ? Math.abs(dev) : dev) > (rj ?? 2 * ck.max)) rejectNow.push(ck.cue);
+        }
+      }
     }
     for (const f of faults) {
       this.repFaults.add(f);
       this.onCue(f);
     }
     this.lastChecks = checksNow;
+    // Cinématique de l'exercice sur cette image : orientation, mesure fiable, compensations, forme du mouvement
+    const issues = [...this.frameIssues(p, sideNow), ...rejectNow];
+    if (this.mm && !p.hand && this.mm.state.status === 'wrong') issues.push('wrongMove');
+    this.issuesNow = [...new Set(issues)];
 
     if (this.mode === 'hold') {
       if (s.rel) v = prog(v, sideNow).d ?? v - base[sideNow]; // maintien relatif : écart à la position de départ
-      const ok = v >= (s.min as number) && v <= (s.max as number) && faults.length === 0;
+      // position tenue hors critères (mauvaise orientation, compensation) : ce temps ne compte pas
+      this.holdBad = this.issuesNow.length ? this.holdBad + dt : 0;
+      const invalidHold = this.holdBad >= 0.35;
+      if (invalidHold) this.onCue(this.issuesNow[0] as string);
+      const ok = v >= (s.min as number) && v <= (s.max as number) && faults.length === 0 && !invalidHold;
       if (ok) this.holdSec += dt;
-      else if (this.holdSec > 0.5 && !faults.length) this.onCue('holdIt');
+      else if (this.holdSec > 0.5 && !faults.length && !invalidHold) this.onCue('holdIt');
       for (const f of faults) this.faultCount[f] = (this.faultCount[f] || 0) + dt;
       return {
         phase: ok ? 'holding' : 'adjust',
@@ -884,8 +1269,12 @@ export class Tracker {
     const P = this.p,
       holdTop = s.holdTop || 0;
     if (s.rel && this.state === 'rest') {
+      // jamais de nouveau « zéro » pris dans une posture hors critères (genoux pliés, tronc penché, main tournée…) :
+      // sinon le retour à la bonne posture serait compté comme une répétition. La posture doit être conforme pendant
+      // toute la 1,5 s (une posture fautive remet l'attente à zéro).
+      if (this.issuesNow.length) this.badPostureT = t;
       if (P < -0.35) {
-        this.lowT = this.lowT || t;
+        this.lowT = Math.max(this.lowT || t, this.badPostureT);
         if (t - this.lowT > 1500) {
           base[sideNow] =
             base[sideNow] + pr * (s.absRel ? Math.abs(s.delta as number) : (s.delta as number)) * this.rom;
@@ -905,7 +1294,7 @@ export class Tracker {
           this.lowAcc = this.lowAcc + dt * 1000;
           this.lowQ = Math.min(this.lowQ ?? 0, q);
         }
-        if (this.lowAcc > 1500) {
+        if (this.lowAcc > 1500 && t - this.badPostureT > 1500) {
           const lowQ = this.lowQ ?? 0;
           base[sideNow] = base[sideNow] + lowQ * (s.delta as number) * this.rom;
           if (cur3) this.base3 = cur3;
@@ -950,8 +1339,40 @@ export class Tracker {
       this.topSince = 0;
       this.repWorst = {};
       this.peakVal = v;
+      this.rv = {};
+      this.rvT = 0;
+      this.hPeak = null;
+      // répétition qui part d'une posture fautive (ex. genoux pliés avant la montée sur pointes) : la faute est retenue
+      for (const [cue, sec] of Object.entries(this.restBad)) if (sec >= 0.35) this.repFaults.add(cue);
+      this.restBad = {};
+    }
+    if (this.state === 'rest' && this.hb && p.hand && P <= p0 + 0.1 * span0) {
+      // main au repos : la référence suit lentement la posture (dérive au fil de la série), jamais pendant un mouvement
+      const nb = this.handBase(p);
+      if (nb) {
+        const k = dt ? 1 - Math.exp(-dt / 1.5) : 0;
+        const hb = this.hb;
+        hb.wrist = { x: hb.wrist.x + (nb.wrist.x - hb.wrist.x) * k, y: hb.wrist.y + (nb.wrist.y - hb.wrist.y) * k };
+        hb.close += (nb.close - hb.close) * k;
+        hb.kr += (nb.kr - hb.kr) * k;
+        hb.size += (nb.size - hb.size) * k;
+        hb.reach = hb.reach.map((r, i) => r + ((nb.reach[i] ?? r) - r) * k);
+        if (nb.f3?.ok && hb.f3?.ok) {
+          const mix = (a: V3n, b: V3n): V3n => ({
+            x: a.x + (b.x - a.x) * k,
+            y: a.y + (b.y - a.y) * k,
+            z: a.z + (b.z - a.z) * k,
+          });
+          const u = mix(hb.f3.u, nb.f3.u),
+            kn = mix(hb.f3.w, nb.f3.w);
+          hb.f3 = handFrame3FromAxes(u, kn) ?? hb.f3;
+        }
+      }
     }
     if (this.state === 'moving') {
+      for (const k of this.issuesNow) this.rv[k] = (this.rv[k] || 0) + dt;
+      this.rvT += dt;
+      this.trackHandPeak(p, dt);
       if (P > this.peak) {
         this.peak = P;
         this.peakVal = v;
@@ -1014,7 +1435,21 @@ export class Tracker {
         // une vraie répétition : au moins 60 % de la cible et 0,6 s (sinon : tremblement ou faux départ, ignoré)
         const guarded = this.guardT !== null && this.guardT >= this.moveStart - 300;
         if (guarded) this.voided = this.voided + 1;
-        if (!guarded && this.peak >= this.pMin && this.highMs >= 150 && dur >= 0.6 && t - this.moveStart >= 450) {
+        const ample =
+          !guarded && this.peak >= this.pMin && this.highMs >= 150 && dur >= 0.6 && t - this.moveStart >= 450;
+        // mouvement assez ample, mais hors de la cinématique de l'exercice : consigne précise, pas de répétition
+        const why = ample ? this.verdict(dur, t) : [];
+        if (why.length) {
+          this.reject(why, dur);
+          // mouvement rejeté avant le retour au départ (ex. trop long) : la suite de ce même mouvement n'est pas une
+          // nouvelle répétition (il faut repasser près du départ, ou repartir nettement : voir « floor »)
+          if (P >= endT) this.floor = Math.min(this.floor ?? P, P);
+        }
+        this.rv = {};
+        this.rvT = 0;
+        this.hPeak = null;
+        if (ample && !why.length) {
+          this.lastRepT = t;
           // ≥ 0,45 s hors de la zone de repos : pas un sursaut des points
           const full = reachedTop && heldOk;
           const fl = [...this.repFaults];
@@ -1088,16 +1523,20 @@ export class Tracker {
     r.quality = Math.max(0, +(r.quality - 0.4).toFixed(2));
   }
   summary(): TrackSummary {
-    const q = this.repLog.length ? this.repLog.reduce((a, r) => a + r.quality, 0) / this.repLog.length : null;
+    const n = this.repLog.length + this.rejectLog.length;
+    const q = n ? this.repLog.reduce((a, r) => a + r.quality, 0) / n : null;
     return {
       mode: this.mode,
       reps: this.reps,
       full: this.full,
       partial: this.partial,
+      invalid: this.invalid,
+      rejected: this.rejectedCount,
       holdSec: Math.round(this.holdSec),
       quality: q === null ? (this.mode === 'hold' && this.holdSec > 0 ? 0.85 : null) : +q.toFixed(2),
       faults: this.faultCount,
       reps_detail: this.repLog,
+      rejects_detail: this.rejectLog,
     };
   }
 }

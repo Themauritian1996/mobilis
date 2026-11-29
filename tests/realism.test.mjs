@@ -109,7 +109,7 @@ function simulate(id, plane, { reps = 6, wrong = null, rate = [24, 30] } = {}) {
   const bad = s.reps_detail.filter((r) => !r.full || r.faults.length);
   const why = {};
   for (const r of bad) { if (!r.full && !r.faults.includes('wrongMove')) why.depth = (why.depth || 0) + 1; for (const f of r.faults) why[f] = (why[f] || 0) + 1; }
-  return { id, plane, reps: s.reps, bad: bad.length, flagged, why, log: process.env.V ? s.reps_detail.map((r) => `${r.peak}/${r.dur}s/${r.full ? 'ok' : 'part'}`).join(' ') : undefined, cam: `${cam.mirror ? 'G' : 'D'} sx${cam.sx.toFixed(2)} amp${amp.toFixed(2)}`, mmIssue: mm.state.issues?.[0] ? `${mm.state.issues[0].k}:${mm.state.issues[0].kind}` : '' };
+  return { id, plane, reps: s.reps, bad: bad.length, flagged, why, rej: s.rejected || {}, log: process.env.V ? s.reps_detail.map((r) => `${r.peak}/${r.dur}s/${r.full ? 'ok' : 'part'}`).join(' ') : undefined, cam: `${cam.mirror ? 'G' : 'D'} sx${cam.sx.toFixed(2)} amp${amp.toFixed(2)}`, mmIssue: mm.state.issues?.[0] ? `${mm.state.issues[0].k}:${mm.state.issues[0].kind}` : '' };
 }
 
 const N = Number(process.env.N || 12);
@@ -181,11 +181,12 @@ console.log(`Répétitions correctes signalées à tort : ${(rate * 100).toFixed
 const F = (id, B) => ({ ...EXERCISES[id].fig, frames: [EXERCISES[id].fig.frames[0], { ...EXERCISES[id].fig.frames[1], ...B }] });
 const wrongCases = [
   // squat le tronc penché à 70° → « tronc »
-  ['squat', 'side', F('squat', { trunk: 72 }), (r) => r.why.trunk],
+  ['squat', 'side', F('squat', { trunk: 72 }), (r) => r.why.trunk || r.rej.trunk || r.rej.wrongMove],
   // flexion du coude en levant tout le bras (épaule qui balance) → mauvais mouvement
   ['elbow_curl', 'side', F('elbow_curl', { uarm: 95 }), (r) => r.flagged || r.why.elbowPin || r.reps === 0],
   // montée sur pointes en pliant les genoux → « genoux tendus »
-  ['heel_raise', 'side', F('heel_raise', { thigh: 160, shank: 205, thigh2: 160, shank2: 205 }), (r) => r.why.kneeStraight || r.flagged],
+  // (v2.0.2 : genoux trop pliés → la répétition n'est plus comptée du tout, consigne « genoux tendus » : r.rej)
+  ['heel_raise', 'side', F('heel_raise', { thigh: 160, shank: 205, thigh2: 160, shank2: 205 }), (r) => r.why.kneeStraight || r.rej.kneeStraight || r.flagged || r.reps === 0],
   // pont fessier : seulement les bras bougent → aucune répétition comptée
   ['glute_bridge', 'side', { ...EXERCISES.glute_bridge.fig, frames: [EXERCISES.glute_bridge.fig.frames[0], { ...EXERCISES.glute_bridge.fig.frames[0], uarm: 0, farm: 0 }] }, (r) => r.reps === 0],
 ];
