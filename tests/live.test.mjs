@@ -104,7 +104,10 @@ ok(!!ws && JSON.parse(JSON.stringify(ws.sent[0].m)).setup, 'setup envoyé à l\'
 ok(ws.sent[0].m.setup.systemInstruction.parts[0].text.includes('"tu"'), 'prompt : tutoiement en français');
 msg(ws, { setupComplete: {} });
 advance(1000);
-ok(frames(ws).length >= 1 && checks(ws).length === 0, 'images chaque seconde, pas de CHECK avant ~2,5 s');
+ok(frames(ws).length === 0, 'le flux d\'images démarre ~1,5 s après le début de la série');
+advance(1000);
+await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+ok(frames(ws).length >= 1 && checks(ws).length === 0, 'images chaque seconde (encodage asynchrone), pas de CHECK avant ~2,5 s');
 advance(1700);
 ok(checks(ws).length === 1, 'premier CHECK vers 2,5 s');
 let c1 = checks(ws)[0];
