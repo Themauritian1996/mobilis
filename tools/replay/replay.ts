@@ -18,10 +18,12 @@ import {
   Tracker,
   detectPlane,
   bodyVisible,
+  metric,
   type TrackedExercise,
   type TrackStatus,
 } from '../../src/vision/rep-tracker.ts';
 import { toPx, depthFor } from '../../src/vision/pose.ts';
+import { handFrame3, handMotion, towardCamera, knuckleRatio2D } from '../../src/vision/hand-kinematics.ts';
 import { SegmentCalibrator } from '../../src/vision/out-of-plane.ts';
 import { Pacer, SubjectGuard } from '../../src/vision/overlay.ts';
 import {
@@ -133,6 +135,40 @@ const handsOf = (f: FrameRec): DetectedHand[] =>
 // =====================================================================================================================
 // (a) Tracker de répétitions : reproduction de train.ts
 // =====================================================================================================================
+/** Grandeurs que le Tracker compare aux seuils de validité (VALID_DEFAULTS) : permet de voir QUELLE valeur déclenche un rejet. */
+function handDiag(
+  tr: Tracker,
+  hand: readonly HandLandmark[],
+  px: ReturnType<typeof handPx>,
+  hand3: readonly HandLandmark[] | null,
+): string {
+  const hb = tr.hb;
+  if (!hb) return '';
+  const parts: string[] = [];
+  const wr = px[0] as { x: number; y: number };
+  parts.push(
+    `poignetΔ ${n1(Math.hypot(wr.x - hb.wrist.x, wr.y - hb.wrist.y) / hb.size, 2)}/${tr.valid.wristMoveMax ?? '–'}`,
+  );
+  const close = metric('hClose', { hand: px, hand3 }, null);
+  parts.push(`ΔfermetureΔ ${n1(Math.abs(close - hb.close), 2)}/${tr.valid.closeMax ?? '–'}`);
+  parts.push(`krΔ ${n1(Math.abs(knuckleRatio2D(px) - hb.kr), 2)} kr ${n1(knuckleRatio2D(px) / (hb.kr || 1), 2)}`);
+  if (hand3 && hb.f3?.ok) {
+    const f3 = handFrame3(hand3);
+    if (f3.ok) {
+      const m = handMotion(hb.f3, f3);
+      parts.push(
+        `flex ${n1(m.flex, 0)}° dev ${n1(m.dev, 0)}° twist ${n1(m.twist, 0)}°/${tr.valid.twistMax ?? '–'} turn ${n1(m.turn, 0)}°/${tr.valid.turnMax ?? '–'}`,
+      );
+      const axis = tr.valid.hand === 'wristFE' ? f3.w : tr.valid.hand === 'wristDev' ? f3.n : f3.u;
+      parts.push(
+        `axeCam ${n1(towardCamera(axis), 2)}/${tr.valid.axisCamMin ?? '–'} paume↔cam ${n1(towardCamera(f3.n), 2)}/${tr.valid.facingMin ?? '–'}`,
+      );
+    }
+  } else parts.push('(2D seul)');
+  void hand;
+  return parts.join(' ');
+}
+
 function replayTrain(id: string): void {
   const ex = (
     EXERCISES as unknown as Record<
@@ -261,7 +297,11 @@ function replayTrain(id: string): void {
         if (now - lastWarn > 6000) lastWarn = now;
         out(now, 'CUE', `${gk} (condition de départ non respectée)`);
       }
-      report(st, now, `main ${hd.label ?? '?'}${n1(hd.score, 2)}`);
+      report(
+        st,
+        now,
+        `main ${hd.label ?? '?'}${n1(hd.score, 2)} | ${handDiag(tr, hd.lm, handPx(hd.lm, FW, FH), hd.world)}`,
+      );
     } else {
       // --- stepBody ---
       const lmN = f.pose;
@@ -356,12 +396,12 @@ function replayRom(id: string): void {
   let det = new HoldDetector({ dir: T.dir ?? 1, minTravel: T.minTravel ?? 15, tol: 3, holdMs: 1500 });
   const trials: { deg: number; conf: number; sd: number; peak: number }[] = [];
   const restDegs: number[] = [];
-  const oopT: number[] = [];
   let measured = 0;
   let oopFrames = 0;
   let lost = 0;
   let firstOopT: number | null = null;
-  let lastWarn = 0;
+  let cueShownSince: number | null = null;
+  const cueIntervals: [number, number][] = [];
   const stat = { ratioMin: Infinity, ratioMax: -Infinity, turnFrontFrames: 0, startFrames: 0 };
   const issuesCount: Record<string, number> = {};
   if (stage === 'measure') out(t0, 'étape', 'mesure (étape « start » ignorée)');
@@ -416,12 +456,17 @@ function replayRom(id: string): void {
     if (gd.jumped) continue;
     const { r, ratio } = measureFrame(T, sd, lm, FW, FH, world, segCal, null);
     if (r?.outOfPlane) {
+      // rom.ts : showCue(t(k), 'bad') à chaque image hors plan ; ce message n'est EFFACÉ par aucune image conforme
+      // (seulement par le résultat d'un essai, le début d'un essai ou la fin) : il reste donc affiché.
       oopFrames++;
       firstOopT ??= now;
-      oopT.push(now);
-      if (now - lastWarn > 0) {
-        // rom.ts : le message est réaffiché à CHAQUE image hors plan (showCue) ; la voix est dite une fois (voicer)
-        lastWarn = now;
+      if (cueShownSince === null) {
+        cueShownSince = now;
+        out(
+          now,
+          'CUE',
+          `${T.view === 'side' ? 'pl_turnSide' : 'turnFront'} AFFICHÉ : inclinaison ${n1(r.tiltDeg, 0)}° > seuil 25°, ratio épaules/tronc ${n1(ratio, 2)}, angle ${n1(r.deg)}° (${r.method})`,
+        );
       }
     }
     if (!r || !lm) {
@@ -450,6 +495,11 @@ function replayRom(id: string): void {
         q: res.q,
       });
       trials.push({ deg: res.deg, conf, sd: res.sd, peak: res.peak });
+      if (cueShownSince !== null) {
+        cueIntervals.push([cueShownSince, now]);
+        out(now, 'CUE', 'message d’orientation effacé (résultat d’essai)');
+        cueShownSince = null;
+      }
       out(
         now,
         'ESSAI',
