@@ -2396,4 +2396,43 @@ export const CUES: Readonly<Record<string, Readonly<{ fr: string; en: string }>>
   go: { fr: 'C’est parti', en: 'Let’s go' },
   lastRep: { fr: 'Dernière', en: 'Last one' },
   setDone: { fr: 'Série terminée', en: 'Set complete' },
+  // Mouvement non valide (non compté) : ce qu'il faut corriger (rep-tracker, critères de validité)
+  fingersRelax: {
+    fr: 'Garde les doigts détendus, sans fermer la main',
+    en: 'Keep your fingers relaxed, don’t close your hand',
+  },
+  fingersStill: { fr: 'Garde les autres doigts immobiles', en: 'Keep your other fingers still' },
+  wristFlexOnly: {
+    fr: 'Plie le poignet de haut en bas, sans le pencher sur le côté',
+    en: 'Bend your wrist up and down, without tilting it sideways',
+  },
+  wristDevOnly: {
+    fr: 'Monte la main vers le pouce, sans plier le poignet vers le haut ou le bas',
+    en: 'Lift your hand toward the thumb side, without bending the wrist up or down',
+  },
+  rotateOnly: { fr: 'Tourne seulement l’avant-bras, poignet droit', en: 'Turn only your forearm, wrist straight' },
+  handSideOn: {
+    fr: 'Filme la main de côté, à hauteur de la table',
+    en: 'Film your hand from the side, at table height',
+  },
+  handFlatToCam: {
+    fr: 'Montre le dos ou la paume de la main à la caméra',
+    en: 'Show the back or the palm of your hand to the camera',
+  },
+  fistToCam: {
+    fr: 'Place le poing face à la caméra, dans l’axe de l’avant-bras',
+    en: 'Point your fist at the camera, in line with your forearm',
+  },
+  palmToCam: { fr: 'Garde la paume face à la caméra', en: 'Keep your palm facing the camera' },
+  touchTip: {
+    fr: 'Touche bien le bout du doigt avec le bout du pouce',
+    en: 'Touch the fingertip with the tip of your thumb',
+  },
+  nextFinger: { fr: 'Passe au doigt suivant', en: 'Move on to the next finger' },
+  allFingers: { fr: 'Ferme tous les doigts ensemble', en: 'Close all your fingers together' },
+  tooLong: {
+    fr: 'Fais le mouvement d’un trait, puis reviens au départ',
+    en: 'Do the movement in one go, then return to the start',
+  },
+  wrongMove: { fr: 'Fais le même mouvement que la démonstration', en: 'Do the same movement as the demonstration' },
 };

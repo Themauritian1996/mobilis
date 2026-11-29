@@ -1,3 +1,4 @@
+import type { ValidSpec } from '../../../vision/rep-tracker.ts';
 /**
  * Types des données cliniques de réadaptation (ADR 0003). Formes reprises telles quelles de la v1.15 :
  * aucune valeur n'est modifiée par la migration.
@@ -91,6 +92,8 @@ export interface TrackCheck {
   readonly max?: number;
   readonly min?: number;
   readonly cue: string;
+  /** Limite au-delà de laquelle la répétition n'est pas comptée (compensation qui change le mouvement). */
+  readonly reject?: number;
 }
 
 /** Suivi caméra 2D dans un plan (`side` = sagittal, `front` = frontal, `hand` = main). */
@@ -111,6 +114,8 @@ export interface TrackPlane {
   readonly max?: number;
   readonly minRepSec?: number;
   readonly guard?: TrackCheck;
+  /** Critères de validité d'une répétition (src/vision/rep-tracker.ts, tableau : src/domains/rehab/rep-criteria.ts). */
+  readonly valid?: ValidSpec;
 }
 
 /** Suivi caméra : mode 'reps' (métrique de `from` à `to`) ou 'hold' (temps compté entre min et max). */

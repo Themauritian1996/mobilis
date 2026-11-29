@@ -988,7 +988,8 @@ export class Tracker {
       const hpk = (this.hPeak ??= { gap: Infinity, touchT: [0, 0, 0, 0], closeDrop: 0, reach: [] });
       hpk.gap = Math.min(hpk.gap, ...gaps);
       // une image compte au moins pour 1/30 s (première image du contact : dt peut être nul)
-      for (const i of touchedFingers(gaps, V.contactMax ?? 0.35)) hpk.touchT[i] = (hpk.touchT[i] ?? 0) + Math.max(dt, 1 / 30);
+      for (const i of touchedFingers(gaps, V.contactMax ?? 0.35))
+        hpk.touchT[i] = (hpk.touchT[i] ?? 0) + Math.max(dt, 1 / 30);
     } else if (V.hand === 'grip' && this.hb) {
       const reach = tipReach(src, use3);
       const drop = this.hb.reach.reduce((a, r0, i) => a + r0 - (reach[i] ?? r0), 0) / reach.length;
@@ -1330,7 +1331,11 @@ export class Tracker {
         hb.size += (nb.size - hb.size) * k;
         hb.reach = hb.reach.map((r, i) => r + ((nb.reach[i] ?? r) - r) * k);
         if (nb.f3?.ok && hb.f3?.ok) {
-          const mix = (a: V3n, b: V3n): V3n => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k });
+          const mix = (a: V3n, b: V3n): V3n => ({
+            x: a.x + (b.x - a.x) * k,
+            y: a.y + (b.y - a.y) * k,
+            z: a.z + (b.z - a.z) * k,
+          });
           const u = mix(hb.f3.u, nb.f3.u),
             kn = mix(hb.f3.w, nb.f3.w);
           hb.f3 = handFrame3FromAxes(u, kn) ?? hb.f3;

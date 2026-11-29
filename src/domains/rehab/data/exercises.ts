@@ -545,7 +545,7 @@ export const EXERCISES = {
           from: 0.05,
           to: 0.6,
           checks: [
-            { m: 'elbowAway', max: 0.45, cue: 'elbowSide' },
+            { m: 'elbowAway', max: 0.45, reject: 0.8, cue: 'elbowSide' },
             { m: 'shrug', rel: true, max: 0.12, cue: 'shrug' },
           ],
         },
@@ -633,7 +633,12 @@ export const EXERCISES = {
     track: {
       mode: 'reps',
       planes: {
-        side: { metric: 'elbow', from: 165, to: 100, checks: [{ m: 'bodyLine', min: 158, cue: 'bodyLine' }] },
+        side: {
+          metric: 'elbow',
+          from: 165,
+          to: 100,
+          checks: [{ m: 'bodyLine', min: 158, reject: 145, cue: 'bodyLine' }],
+        },
       },
     },
   },
@@ -672,7 +677,7 @@ export const EXERCISES = {
           from: 160,
           to: 60,
           checks: [
-            { m: 'shFlex', abs: true, max: 25, cue: 'elbowPin' },
+            { m: 'shFlex', abs: true, max: 25, reject: 45, cue: 'elbowPin' },
             { m: 'trunkLean', rel: true, abs: true, max: 10, cue: 'trunkSway' },
           ],
         },
@@ -715,7 +720,17 @@ export const EXERCISES = {
         'Filme de côté, téléphone à hauteur de la table : avant-bras et main entiers dans l’image.',
         'Film from the side at table height: whole forearm and hand in view.',
       ),
-      planes: { hand: { metric: 'hAxis', rel: true, angular: true, absRel: true, min: 0, max: 12 } },
+      planes: {
+        hand: {
+          metric: 'hAxis',
+          rel: true,
+          angular: true,
+          absRel: true,
+          min: 0,
+          max: 12,
+          valid: { hand: 'wristFE' },
+        },
+      },
     },
   },
   ecc_wrist_ext: {
@@ -756,7 +771,17 @@ export const EXERCISES = {
         'Filme de côté, téléphone à hauteur de la table : avant-bras et main entiers dans l’image.',
         'Film from the side at table height: whole forearm and hand in view.',
       ),
-      planes: { hand: { metric: 'hAxis', rel: true, angular: true, absRel: true, delta: 45, minRepSec: 2.5 } },
+      planes: {
+        hand: {
+          metric: 'hAxis',
+          rel: true,
+          angular: true,
+          absRel: true,
+          delta: 45,
+          minRepSec: 2.5,
+          valid: { hand: 'wristFE' },
+        },
+      },
     },
   },
   ecc_wrist_flex: {
@@ -790,7 +815,17 @@ export const EXERCISES = {
         'Filme de côté, téléphone à hauteur de la table : avant-bras et main entiers dans l’image.',
         'Film from the side at table height: whole forearm and hand in view.',
       ),
-      planes: { hand: { metric: 'hAxis', rel: true, angular: true, absRel: true, delta: 45, minRepSec: 2.5 } },
+      planes: {
+        hand: {
+          metric: 'hAxis',
+          rel: true,
+          angular: true,
+          absRel: true,
+          delta: 45,
+          minRepSec: 2.5,
+          valid: { hand: 'wristFE' },
+        },
+      },
     },
   },
   tyler_twist: {
@@ -853,7 +888,17 @@ export const EXERCISES = {
         'Place le téléphone devant le poing, dans l’axe de l’avant-bras, à 30–50 cm.',
         'Place the phone in front of your fist, in line with the forearm, 30–50 cm away.',
       ),
-      planes: { hand: { metric: 'hRoll', rel: true, angular: true, absRel: true, delta: 50, minRepSec: 1.2 } },
+      planes: {
+        hand: {
+          metric: 'hRoll',
+          rel: true,
+          angular: true,
+          absRel: true,
+          delta: 50,
+          minRepSec: 1.2,
+          valid: { hand: 'pronSup' },
+        },
+      },
     },
   },
 
@@ -950,7 +995,17 @@ export const EXERCISES = {
         'Filme de côté, téléphone à hauteur de la table : avant-bras et main entiers dans l’image.',
         'Film from the side at table height: whole forearm and hand in view.',
       ),
-      planes: { hand: { metric: 'hAxis', rel: true, angular: true, absRel: true, delta: 40, minRepSec: 1.2 } },
+      planes: {
+        hand: {
+          metric: 'hAxis',
+          rel: true,
+          angular: true,
+          absRel: true,
+          delta: 40,
+          minRepSec: 1.2,
+          valid: { hand: 'wristFE' },
+        },
+      },
     },
   },
   radial_dev: {
@@ -986,7 +1041,17 @@ export const EXERCISES = {
         'Filme de côté à hauteur de la table, le dos ou la paume de la main face au téléphone.',
         'Film from the side at table height, with the back or palm of the hand facing the phone.',
       ),
-      planes: { hand: { metric: 'hAxis', rel: true, angular: true, absRel: true, delta: 15, minRepSec: 2 } },
+      planes: {
+        hand: {
+          metric: 'hAxis',
+          rel: true,
+          angular: true,
+          absRel: true,
+          delta: 15,
+          minRepSec: 2,
+          valid: { hand: 'wristDev' },
+        },
+      },
     },
   },
   thumb_opp: {
@@ -1019,6 +1084,7 @@ export const EXERCISES = {
           delta: 0.55,
           minRepSec: 0.8,
           guard: { m: 'hClose', min: 1.15, cue: 'guardOpenHand' },
+          valid: { hand: 'thumbOpp' },
         },
       },
     },
@@ -1052,7 +1118,9 @@ export const EXERCISES = {
         'Paume face à la caméra, doigts vers le haut, à 30–50 cm : toute la main dans l’image.',
         'Palm facing the camera, fingers up, 30–50 cm away: whole hand in view.',
       ),
-      planes: { hand: { metric: 'hThumbAbd', rel: true, delta: 18, holdTop: 5, minRepSec: 1 } },
+      planes: {
+        hand: { metric: 'hThumbAbd', rel: true, delta: 18, holdTop: 5, minRepSec: 1, valid: { hand: 'thumbAbd' } },
+      },
     },
   },
   grip_putty: {
@@ -1081,7 +1149,9 @@ export const EXERCISES = {
         'Paume face à la caméra, doigts vers le haut, à 30–50 cm : toute la main dans l’image.',
         'Palm facing the camera, fingers up, 30–50 cm away: whole hand in view.',
       ),
-      planes: { hand: { metric: 'hClose', rel: true, delta: -0.45, holdTop: 3, minRepSec: 1 } },
+      planes: {
+        hand: { metric: 'hClose', rel: true, delta: -0.45, holdTop: 3, minRepSec: 1, valid: { hand: 'grip' } },
+      },
     },
   },
 
@@ -1425,7 +1495,7 @@ export const EXERCISES = {
     track: {
       mode: 'reps',
       planes: {
-        side: { metric: 'trunkLean', from: 5, to: 45, checks: [{ m: 'knee', min: 140, cue: 'hinge' }] },
+        side: { metric: 'trunkLean', from: 5, to: 45, checks: [{ m: 'knee', min: 140, reject: 115, cue: 'hinge' }] },
       },
     },
   },
@@ -1903,7 +1973,12 @@ export const EXERCISES = {
     track: {
       mode: 'reps',
       planes: {
-        side: { metric: 'hip', from: 172, to: 145, checks: [{ m: 'knee', min: 160, cue: 'kneeStraight' }] },
+        side: {
+          metric: 'hip',
+          from: 172,
+          to: 145,
+          checks: [{ m: 'knee', min: 160, reject: 145, cue: 'kneeStraight' }],
+        },
       },
     },
   },
@@ -2079,7 +2154,7 @@ export const EXERCISES = {
           delta: 0.06,
           checks: [
             { m: 'trunkLean', rel: true, abs: true, max: 12, cue: 'trunkSway' },
-            { m: 'knee', min: 158, cue: 'kneeStraight' },
+            { m: 'knee', min: 158, reject: 140, cue: 'kneeStraight' },
           ],
         },
         front: {
@@ -2125,7 +2200,7 @@ export const EXERCISES = {
           delta: 0.06,
           holdTop: 1.5,
           minRepSec: 5,
-          checks: [{ m: 'knee', min: 158, cue: 'kneeStraight' }],
+          checks: [{ m: 'knee', min: 158, reject: 140, cue: 'kneeStraight' }],
         },
         front: {
           metric: 'heelRise',
@@ -2175,7 +2250,7 @@ export const EXERCISES = {
           from: 125,
           to: 85,
           minRepSec: 3,
-          checks: [{ m: 'knee', min: 155, cue: 'kneeStraight' }],
+          checks: [{ m: 'knee', min: 155, reject: 140, cue: 'kneeStraight' }],
         },
       },
     },

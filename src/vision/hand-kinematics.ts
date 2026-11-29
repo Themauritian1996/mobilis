@@ -95,8 +95,7 @@ export const palmLen = (h: readonly HP[], use3 = true): number => (use3 ? d3 : d
 
 /** Taille apparente de la main dans l'image (pixels) : la plus grande de la paume et de la ligne des jointures
  *  (une main vue dans l'axe a une paume très courte à l'image). */
-export const handSize2D = (h: readonly HP[]): number =>
-  Math.max(d2(pt(h, 0), pt(h, 9)), d2(pt(h, 5), pt(h, 17))) || 1;
+export const handSize2D = (h: readonly HP[]): number => Math.max(d2(pt(h, 0), pt(h, 9)), d2(pt(h, 5), pt(h, 17))) || 1;
 
 /** Rapport largeur des jointures / longueur de la paume dans l'image (≈ 0,7–0,8 paume face à la caméra, ≈ 0 de profil). */
 export const knuckleRatio2D = (h: readonly HP[]): number => d2(pt(h, 5), pt(h, 17)) / (d2(pt(h, 0), pt(h, 9)) || 1);
