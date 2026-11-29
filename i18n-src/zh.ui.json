@@ -178,6 +178,8 @@
 "setSummary": "本组小结",
 "fullReps": "完整",
 "partialReps": "不完整",
+"invalidReps": "无效",
+"repNotCounted": "未计数",
 "coachSays": "教练",
 "thinking": "分析中…",
 "nextSet": "下一组",

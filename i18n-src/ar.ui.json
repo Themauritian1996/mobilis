@@ -178,6 +178,8 @@
 "setSummary": "ملخص المجموعة",
 "fullReps": "كاملة",
 "partialReps": "جزئية",
+"invalidReps": "غير صالحة",
+"repNotCounted": "غير محسوبة",
 "coachSays": "المدرب",
 "thinking": "جارٍ التحليل…",
 "nextSet": "المجموعة التالية",

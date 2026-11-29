@@ -78,6 +78,15 @@ import {
   ICON_SVG,
 } from '../../../www/js/placement.js';
 import {
+  type RejectLike,
+  type SetRepRow,
+  mergeRepsWithRejects,
+  repEventInfo,
+  verdictFromReject,
+  verdictOfCountedRep,
+} from '../../domains/rehab/rep-verdicts.ts';
+import type { RepVerdict } from '../../domains/rehab/coach-context.ts';
+import {
   type DoseLike,
   type SetRecord,
   type SetSummary,
@@ -166,6 +175,8 @@ interface LiveCoach {
   stop: () => void;
   event?: (name: string, data?: unknown) => void;
   review?: (frame: string | null, meas: unknown, recent?: unknown[]) => unknown;
+  /** Verdict local d'une répétition (valide / partielle / refusée) : le coach ne félicite jamais un mouvement non valide. */
+  repVerdict?: (v: RepVerdict) => void;
 }
 /** Image clé d'une répétition (copie réduite, sans encodage JPEG : l'encodage se fait une fois, à la fin de la répétition). */
 interface KeyFrame {
@@ -236,8 +247,9 @@ interface TrainState {
   place: Placement | null;
   mm: MatcherT | null;
   mvKey: string | null;
-  mvWrongMs: number;
   mvLastT: number;
+  /** Dernier mouvement refusé (performance.now) : aucun message positif juste après. */
+  rejT: number;
   mvSaid: number;
   lastRepT: number;
   recentFaults: Map<string, number> | null;
@@ -339,8 +351,8 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     place: null,
     mm: null,
     mvKey: null,
-    mvWrongMs: 0,
     mvLastT: 0,
+    rejT: 0,
     mvSaid: 0,
     lastRepT: 0,
     recentFaults: null,
@@ -801,11 +813,14 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       (T.lastSt && T.lastSt.phase === 'moving') ||
       now - (T.lastRepT || 0) < 10000 ||
       (T.mode === 'guided' && (dose.type === 'hold' || !!dose.holdTop));
-    const st = T.mm.update(p as Parameters<NonNullable<typeof T.mm>['update']>[0], now, { progressing });
-    const dtm = T.mvLastT ? Math.min(200, now - T.mvLastT) : 0;
+    // Mode caméra : le contrôle de forme appartient au Tracker (une seule instance, mise à jour par tk.update) ; on lit son état.
+    // Mode guidé : pas de Tracker, la séance met à jour son propre MoveMatcher.
+    const st =
+      T.mode === 'camera'
+        ? T.mm.state
+        : T.mm.update(p as Parameters<NonNullable<typeof T.mm>['update']>[0], now, { progressing });
     T.mvLastT = now;
     if (st.status === 'wrong') {
-      T.mvWrongMs = (T.mvWrongMs || 0) + dtm; // temps « mauvais mouvement » pendant la répétition en cours
       const k = hintKey(st.issues[0], figView);
       if (now - (T.mvSaid || 0) > 6000 || T.mvKey !== k) {
         T.mvSaid = now;
@@ -819,7 +834,8 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       }
     } else if (T.mvKey && st.status === 'ok') {
       T.mvKey = null;
-      if (cue('good')) {
+      // pas d'encouragement juste après un mouvement refusé
+      if (performance.now() - T.rejT > 3000 && cue('good')) {
         showCue(cueText('good'), 'good');
         setTimeout(() => showCue(''), 1500);
       }
@@ -840,6 +856,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
         context: liveCtx() as unknown as Parameters<typeof startLiveCoach>[0]['context'],
         getState: liveState,
         frame: () => annotated(512),
+        frameAsync: (w: number) => annotatedAsync(w),
         onText: (txt: string, final?: boolean | string) => aiText(txt, final),
         onState: (st: string) => {
           if (st === 'error' && T.liveState !== 'error') toast(t('liveErr'), 4500);
@@ -886,6 +903,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
         coach.stop();
       },
       review: coach.review,
+      repVerdict: coach.repVerdict,
     } as unknown as LiveCoach;
     // Maintien : un point toutes les 6 s ; guidé : toutes les 8 s (pas de mesures fines, posture seulement)
     if (T.mode === 'camera' && dose.type === 'hold')
@@ -893,7 +911,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
         const st = T.lastSt;
         if (!st || st.phase === 'calibrating' || T.paused) return;
         if (T.mm?.state.status === 'wrong') return;
-        coach.review(annotated(), {
+        const meas = {
           move: T.mm?.describe(),
           holdSec: Math.floor(st.holdSec || 0),
           value: st.value !== null && st.value !== undefined ? +st.value.toFixed(1) : null,
@@ -901,14 +919,18 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
           checks: st.checks,
           faults: st.faults,
           metric: null,
-        } as unknown as Parameters<typeof coach.review>[1]);
+        } as unknown as Parameters<typeof coach.review>[1];
+        void annotatedAsync().then((img) => {
+          if (T.live) coach.review(img, meas);
+        });
       }, 6000);
     if (T.mode === 'guided') {
       T.aiTimer = setInterval(() => {
-        if (!T.paused && T.mm?.state.status !== 'wrong')
-          coach.review(annotated(), { move: T.mm?.describe(), faults: [] } as unknown as Parameters<
-            typeof coach.review
-          >[1]);
+        if (T.paused || T.mm?.state.status === 'wrong') return;
+        const meas = { move: T.mm?.describe(), faults: [] } as unknown as Parameters<typeof coach.review>[1];
+        void annotatedAsync().then((img) => {
+          if (T.live) coach.review(img, meas);
+        });
       }, 8000);
       void guidedPose();
     }
@@ -939,7 +961,8 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     (kfCanvas.getContext('2d') as CanvasRenderingContext2D).drawImage(frame, 0, 0, w, kfCanvas.height);
     return { c: kfCanvas, hand: T.lastHand, lm: T.lastLm, fj: T.lastFj, value: T.lastSt?.value };
   }
-  function annotated(w = 384, kf: KeyFrame | null = null): string | null {
+  // Dessine l'image annotée dans le canevas `shot` (copie réduite) ; l'encodage JPEG se fait ensuite (sync ou asynchrone).
+  function drawAnnotated(w = 384, kf: KeyFrame | null = null): HTMLCanvasElement | null {
     if (!video.videoWidth) return null;
     // image analysée la plus récente (celle des points) ; à défaut (pas d'analyse en cours) : la vidéo, sans squelette
     const fresh = !!kf || (V.fw && performance.now() - V.t < 400);
@@ -973,7 +996,32 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       g2.font = '13px sans-serif';
       g2.fillText(`${ex.track?.planes[planeFor(setIdx())]?.metric}: ${Math.round(value * 100) / 100}`, 6, 15);
     }
-    return shot.toDataURL('image/jpeg', 0.7).split(',')[1] ?? null;
+    return shot;
+  }
+  // Encodage synchrone (repli : placement, canevas sans toBlob)
+  function annotated(w = 384, kf: KeyFrame | null = null): string | null {
+    const cv = drawAnnotated(w, kf);
+    return cv ? (cv.toDataURL('image/jpeg', 0.7).split(',')[1] ?? null) : null;
+  }
+  // Encodage ASYNCHRONE (toBlob) : ne bloque pas le fil principal pendant le suivi (même principe que services/ai/gemini/live.ts).
+  // Le canevas est dessiné tout de suite ; toBlob en prend un instantané, la suite de la séance peut le réutiliser.
+  function annotatedAsync(w = 384, kf: KeyFrame | null = null): Promise<string | null> {
+    return new Promise((resolve) => {
+      const cv = drawAnnotated(w, kf);
+      if (!cv) return resolve(null);
+      if (typeof cv.toBlob !== 'function') return resolve(cv.toDataURL('image/jpeg', 0.7).split(',')[1] ?? null);
+      cv.toBlob(
+        (b) => {
+          if (!b) return resolve(null);
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result).split(',')[1] ?? null);
+          r.onerror = () => resolve(null);
+          r.readAsDataURL(b);
+        },
+        'image/jpeg',
+        0.7,
+      );
+    });
   }
   // ---------- Assistant de placement (avant la calibration) ----------
   // Vérifie distance, cadrage, orientation, hauteur / inclinaison du téléphone et lumière (placement.js), affiche et dit le problème principal,
@@ -1225,7 +1273,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     Pl.aiBusy = true;
     Pl.aiN++;
     try {
-      const img = annotated(512);
+      const img = await annotatedAsync(512);
       if (!img) return;
       const lang = aiLangInfo();
       const sys =
@@ -1710,15 +1758,21 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     const pl = planeFor(setIdx());
     const recentFaults = new Map<string, number>();
     T.recentFaults = recentFaults;
-    T.mm = new MoveMatcher(ex);
+    T.mm = null; // celui du Tracker (voir mkTracker)
     T.mvKey = null;
-    T.mvWrongMs = 0;
     T.mvLastT = 0;
+    T.rejT = 0;
     T.frame = null;
     resetTrack();
     T.ticks = 0;
-    const mkTracker = (): TrackerT =>
-      new Tracker(ex as unknown as ConstructorParameters<typeof Tracker>[0], pl, {
+    // Verdict local d'une répétition vers le coach IA : coach en direct (WebSocket) = évènement 'rep' (le verdict y est déduit) ;
+    // coach précis = repVerdict. Un seul des deux, pour ne pas envoyer l'évènement deux fois.
+    const sendVerdict = (v: RepVerdict): void => {
+      if (T.live?.event) T.live.event('rep', repEventInfo(v));
+      else T.live?.repVerdict?.(v);
+    };
+    const mkTracker = (): TrackerT => {
+      const tracker = new Tracker(ex as unknown as ConstructorParameters<typeof Tracker>[0], pl, {
         side: curSide(),
         romFactor: dose.romFactor,
         onCue: (k: string) => {
@@ -1728,7 +1782,21 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
             setTimeout(() => showCue(''), 2200);
           }
         },
-        onRep: (rep: { full: boolean; dur: number; faults: string[]; meas?: { romPct: number } | null }) => {
+        // Mouvement non valide : non compté (onRep n'est PAS appelé). La consigne précise est dite et affichée (onCue vient
+        // d'être appelé ; en consignes essentielles « trop rapide » est dite quand elle provoque un rejet), sans message
+        // positif ni compteur ; le coach IA reçoit un verdict « rejected » pour ne pas féliciter.
+        onReject: (rec: RejectLike) => {
+          const tk = T.tracker as TrackerT;
+          T.rejT = performance.now();
+          cue(rec.reason, { rejection: true });
+          showCue(cueText(rec.reason), 'bad');
+          recentFaults.set(rec.reason, T.rejT);
+          setTimeout(() => {
+            if ($('.cue span').textContent === cueText(rec.reason)) showCue('');
+          }, 2200);
+          sendVerdict(verdictFromReject(rec, tk.invalid));
+        },
+        onRep: (rep: SetRepRow) => {
           const tk = T.tracker as TrackerT;
           T.lastRepT = performance.now();
           countAloud(tk.reps);
@@ -1739,27 +1807,32 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
               /* vibration indisponible */
             }
           }
-          // répétition jugée « mauvais mouvement » seulement si le mouvement ne correspondait pas pendant ≥ 35 % de sa durée
-          if ((T.mvWrongMs || 0) >= 350 * rep.dur) {
-            tk.flagRep('wrongMove');
-            rep = tk.repLog[tk.repLog.length - 1] as typeof rep;
-          }
-          T.mvWrongMs = 0;
-          T.live?.event?.('rep', {
-            n: tk.reps,
-            romPct: rep.meas?.romPct ?? null,
-            faults: (rep.faults || []).map((k) => cues[k]?.en || k),
-          });
-          if (T.live?.review && !rep.faults.includes('wrongMove')) {
-            T.live.review(
-              T.kf ? annotated(384, T.kf) : annotated(),
-              { ...rep.meas, dur: rep.dur, faults: rep.faults, move: T.mm?.describe() },
-              tk.repLog.slice(-4, -1).map((r: { n: number; meas?: { romPct: number } | null; faults: string[] }) => ({
-                n: r.n,
-                romPct: r.meas?.romPct,
-                faults: r.faults,
-              })),
-            );
+          // (le contrôle de la forme du mouvement est fait par le Tracker : un mouvement « mauvais » est refusé, onReject)
+          const v = verdictOfCountedRep(rep, tk.reps);
+          sendVerdict(v);
+          if (T.live?.review) {
+            const kf = T.kf;
+            const info = repEventInfo(v);
+            const meas = {
+              ...rep.meas,
+              dur: rep.dur,
+              faults: rep.faults,
+              status: v.status,
+              ...(info.reason ? { reason: info.reason } : {}),
+              move: T.mm?.describe(),
+            };
+            const recent = tk.repLog
+              .slice(-4, -1)
+              .map(
+                (r: { n: number; full: boolean; dur: number; meas?: { romPct: number } | null; faults: string[] }) => ({
+                  n: r.n,
+                  romPct: r.meas?.romPct,
+                  faults: r.faults,
+                  status: verdictOfCountedRep(r, r.n).status,
+                }),
+              );
+            // image annotée : encodage asynchrone (toBlob), la série continue pendant ce temps
+            void annotatedAsync(384, kf).then((img) => T.live?.review?.(img, meas, recent));
             T.kf = null;
             T.kfP = 0;
           }
@@ -1772,6 +1845,10 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
           if (dose.type !== 'hold' && tk.reps >= dose.reps) setTimeout(endSet, 900);
         },
       } as unknown as ConstructorParameters<typeof Tracker>[2]);
+      T.mm = tracker.mm as MatcherT | null; // contrôle de forme : celui du Tracker (une seule instance)
+      T.mvKey = null;
+      return tracker;
+    };
     T.tracker = mkTracker();
     T.mkTracker = mkTracker;
     $('.counter').hidden = false;
@@ -2225,11 +2302,17 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       if (sum.manual) ls.manual = true;
     }
     const faults = sortedFaults(sum);
-    const reps = (sum.reps_detail || []).slice(-12);
+    // répétitions comptées + mouvements refusés (non comptés) : tableau et données envoyées au coach
+    const ext = sum as SetSummary & { invalid?: number; rejects_detail?: RejectLike[] };
+    const invalid = ext.invalid || 0;
+    const allRows = mergeRepsWithRejects(sum.reps_detail as SetRepRow[] | undefined, ext.rejects_detail);
+    const reps = allRows.slice(-12);
+    const side = curSide();
     const data = setSummaryData({
       exercise: tr(ex.name),
       condition: tr(path.name),
-      sum,
+      sum: { ...sum, reps_detail: allRows as unknown as NonNullable<SetSummary['reps_detail']> },
+      ...(side ? { side: side === 'L' ? 'left' : 'right' } : {}),
       level,
       dose,
       holdTarget,
@@ -2245,7 +2328,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       <div class="list" style="margin:12px 0"><div class="kpis">${
         sum.mode === 'hold'
           ? `<div><b>${sum.holdSec}s</b><span>${t('holdTime')}</span></div>`
-          : `<div><b>${sum.full}</b><span>${t('fullReps')}</span></div><div><b>${sum.partial}</b><span>${t('partialReps')}</span></div>`
+          : `<div><b>${sum.full}</b><span>${t('fullReps')}</span></div><div><b>${sum.partial}</b><span>${t('partialReps')}</span></div>${invalid ? `<div><b class="neg">${invalid}</b><span>${t('invalidReps')}</span></div>` : ''}`
       }
         <div><b>${sum.quality !== null ? Math.round(sum.quality * 100) + '%' : '–'}</b><span>${t('quality')}</span></div>
         ${moveOk !== null ? `<div><b class="${moveOk >= 85 ? 'pos' : moveOk < 70 ? 'neg' : ''}">${moveOk}%</b><span>${t('moveMatch')}</span></div>` : ''}</div></div>
@@ -2260,7 +2343,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       ${
         reps.length
           ? `<details class="reps-tbl"><summary>${t('repTable')}</summary><table><thead><tr><th>#</th><th>${t('colRange')}</th><th>${t('colTime')}</th><th>${t('colIssues')}</th></tr></thead><tbody>
-        ${reps.map((r) => `<tr><td>${r.n}</td><td class="${(r.meas?.romPct ?? 100) >= 90 ? 'pos' : 'neg'}">${r.meas ? Math.min(150, r.meas.romPct) + '%' : '–'}</td><td>${r.dur}s</td><td>${r.faults.length ? r.faults.map((f) => esc(cueText(f))).join(', ') : '✓'}</td></tr>`).join('')}
+        ${reps.map((r) => (r.rejected ? `<tr class="rejected"><td>${r.n}</td><td class="neg" colspan="2">${t('repNotCounted')} · ${r.dur}s</td><td>${r.faults.map((f) => esc(cueText(f))).join(', ')}</td></tr>` : `<tr><td>${r.n}</td><td class="${(r.meas?.romPct ?? 100) >= 90 ? 'pos' : 'neg'}">${r.meas ? Math.min(150, r.meas.romPct ?? 0) + '%' : '–'}</td><td>${r.dur}s</td><td>${r.faults.length ? r.faults.map((f) => esc(cueText(f))).join(', ') : '✓'}</td></tr>`)).join('')}
         </tbody></table></details>`
           : ''
       }

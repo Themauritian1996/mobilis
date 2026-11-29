@@ -178,6 +178,8 @@
 "setSummary": "Resumo da série",
 "fullReps": "completas",
 "partialReps": "parciais",
+"invalidReps": "inválidos",
+"repNotCounted": "não contado",
 "coachSays": "Coach",
 "thinking": "Analisando…",
 "nextSet": "Próxima série",

@@ -128,12 +128,14 @@ export const setLiveTalking = (v: boolean): void => {
 };
 // Verbosité : « essential » = mise en place, corrections et fin de série ; sans encouragements ni conseils de finesse, et corrections moins fréquentes
 export const NON_ESSENTIAL_CUES: ReadonlySet<string> = new Set(['good', 'great', 'depth', 'slow', 'lastRep']);
-export const cueAllowed = (key: string, level: string = settings().cueLevel): boolean =>
-  level !== 'essential' || !NON_ESSENTIAL_CUES.has(key);
-export function cue(key: string): boolean {
+// `rejection` : la consigne explique un mouvement NON COMPTÉ (ex. « trop rapide » → `slow`) : elle est toujours dite, même en
+// mode consignes essentielles (le patient doit savoir pourquoi la répétition ne compte pas).
+export const cueAllowed = (key: string, level: string = settings().cueLevel, rejection = false): boolean =>
+  rejection || level !== 'essential' || !NON_ESSENTIAL_CUES.has(key);
+export function cue(key: string, opts: { rejection?: boolean } = {}): boolean {
   const now = Date.now();
   if (liveTalking) return false;
-  if (!cueAllowed(key)) return false;
+  if (!cueAllowed(key, settings().cueLevel, !!opts.rejection)) return false;
   const gap = settings().cueLevel === 'essential' ? 9000 : 5000;
   if (now - lastAny < 2200 || now - (lastSaid[key] || 0) < gap) return false;
   lastAny = now;

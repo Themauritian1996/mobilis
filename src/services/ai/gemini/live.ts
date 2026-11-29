@@ -171,6 +171,8 @@ export interface LiveOptions {
   mirror?: boolean;
   /** Image JPEG (base64) annotée du squelette, fournie par la séance. */
   frame?: (w: number) => string | null;
+  /** Variante asynchrone (encodage JPEG par toBlob, sans bloquer le fil principal) : prioritaire sur `frame` pour le flux continu. */
+  frameAsync?: (w: number) => Promise<string | null>;
   context: LiveContext;
   getState?: () => LiveSessionState;
   /** final : `true` quand la phrase est complète, `'drop'` quand elle répète la remarque précédente. */
@@ -276,6 +278,13 @@ export function startLiveCoach(o: LiveOptions): LiveCoach {
   const frameAsync = (w = 384): Promise<string | null> =>
     new Promise((resolve) => {
       if (!imageConsent()) return resolve(null);
+      if (o.frameAsync) {
+        const fa = o.frameAsync;
+        setTimeout(() => {
+          fa(w).then(resolve, () => resolve(null));
+        }, 0);
+        return;
+      }
       if (o.frame) {
         const f = o.frame;
         setTimeout(() => resolve(f(w)), 0);
