@@ -1,5 +1,6 @@
 /**
- * Angles articulaires trame par trame (plan de l'image).
+ * Angles articulaires trame par trame (plan de l'image ; composante avant corrigée de l'inclinaison du plan de marche
+ * par rapport à la caméra quand elle dépasse la zone morte : out-of-plane.ts, ADR 0010).
  *
  * Conventions cliniques (norms.json > conventions) : flexion positive, extension négative ; cheville : dorsiflexion
  * positive, flexion plantaire négative. Zéro = position neutre debout : l'angle moyen mesuré pendant la station debout
@@ -24,9 +25,12 @@ interface P {
   y: number;
 }
 
-/** Angle (°) d'un vecteur a→b par rapport à la verticale descendante, positif vers l'avant (sens de marche d). */
-function fromVertical(a: P, b: P, d: number): number {
-  return Math.atan2(d * (b.x - a.x), b.y - a.y) * RAD2DEG;
+/**
+ * Angle (°) d'un vecteur a→b par rapport à la verticale descendante, positif vers l'avant (sens de marche d).
+ * `k` : facteur appliqué à la composante avant (1 / raccourcissement du plan de marche, out-of-plane.ts ; 1 = 2D brut).
+ */
+function fromVertical(a: P, b: P, d: number, k = 1): number {
+  return Math.atan2(d * k * (b.x - a.x), b.y - a.y) * RAD2DEG;
 }
 
 export interface SagittalAngles {
@@ -46,8 +50,12 @@ export interface Offsets {
   readonly trunk: number;
 }
 
-/** Angles sagittaux bruts (sans offset) d'un côté. */
-export function rawSagittal(track: Track, side: Side, d: 1 | -1): SagittalAngles {
+/**
+ * Angles sagittaux bruts (sans offset) d'un côté. `fwd[i]` (facultatif) : facteur de la composante avant à la trame i,
+ * = 1 / c où c est le raccourcissement du plan de marche incliné par rapport à la caméra (ADR 0010, out-of-plane.ts) ;
+ * absent ou 1 : calcul 2D historique, inchangé.
+ */
+export function rawSagittal(track: Track, side: Side, d: 1 | -1, fwd?: readonly number[]): SagittalAngles {
   const n = track.t.length;
   const out: SagittalAngles = { hip: [], knee: [], ankle: [], foot: [], trunk: [] };
   for (let i = 0; i < n; i++) {
@@ -56,9 +64,10 @@ export function rawSagittal(track: Track, side: Side, d: 1 | -1): SagittalAngles
     const ankle = pt(track, idx(side, 'ankle'), i);
     const heel = pt(track, idx(side, 'heel'), i);
     const toe = pt(track, idx(side, 'toe'), i);
-    const thigh = fromVertical(hip, knee, d);
-    const shank = fromVertical(knee, ankle, d);
-    const foot = Math.atan2(-(toe.y - heel.y), d * (toe.x - heel.x)) * RAD2DEG;
+    const k = fwd?.[i] ?? 1;
+    const thigh = fromVertical(hip, knee, d, k);
+    const shank = fromVertical(knee, ankle, d, k);
+    const foot = Math.atan2(-(toe.y - heel.y), d * k * (toe.x - heel.x)) * RAD2DEG;
     const ph = mid(track, LM.leftHip, LM.rightHip, i);
     const ps = mid(track, LM.leftShoulder, LM.rightShoulder, i);
     out.hip.push(thigh);
@@ -66,7 +75,7 @@ export function rawSagittal(track: Track, side: Side, d: 1 | -1): SagittalAngles
     out.ankle.push(foot - shank);
     out.foot.push(foot);
     // Tronc (hanches → épaules, vers le haut) : inclinaison antérieure positive.
-    out.trunk.push(Math.atan2(d * (ps.x - ph.x), ph.y - ps.y) * RAD2DEG);
+    out.trunk.push(Math.atan2(d * k * (ps.x - ph.x), ph.y - ps.y) * RAD2DEG);
   }
   return out;
 }
