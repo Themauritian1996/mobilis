@@ -16,6 +16,8 @@ import {
   SUGGESTED_REGION as ROM_SUGGESTED_REGION,
 } from '../../../www/js/data/romtests.js';
 
+import { trueLengths, type SegmentCalibrator } from '../../vision/out-of-plane.ts';
+
 export { ROM_TESTS as TESTS, TEST_IDS, getTest };
 const DAY = 86400000;
 
@@ -854,4 +856,33 @@ export class Voicer {
     this.mark(key, text, now, gap);
     return true;
   }
+}
+
+/** Mesure d'une image pendant l'essai (étape « measure » de l'écran d'amplitude) : valeur du test (avec correction hors plan
+ *  si la calibration des segments est prête) et rapport épaules / tronc. Fonction pure partagée par l'écran et l'outil de rejeu
+ *  (tools/replay). `lm` null → rien de mesuré. */
+type XY = { x: number; y: number };
+export interface MeasuredFrame {
+  r: { deg: number; vis: number; q?: number; draw?: { c: XY; a: XY; b: XY } | null; outOfPlane?: boolean; tiltDeg?: number | null; method?: string } | null;
+  ratio: number | null;
+}
+export function measureFrame(
+  T: { readonly id?: string },
+  sd: string | null | undefined,
+  lm: readonly Landmark[] | null | undefined,
+  w: number,
+  h: number,
+  world: unknown,
+  segCal: Pick<SegmentCalibrator, 'ready' | 'ratios'>,
+  hand: { lm: readonly Landmark[]; world: unknown } | null,
+): MeasuredFrame {
+  if (!lm) return { r: null, ratio: null };
+  const seg = segCal.ready ? trueLengths(lm as Parameters<typeof trueLengths>[0], w, h, segCal.ratios()) : null;
+  const f = { lm, w, h, world, seg, hand: hand ? { lm: hand.lm, world: hand.world } : null };
+  const r = (measure as (id: string, fr: unknown, sd: string | null | undefined) => MeasuredFrame['r'])(
+    T.id ?? '',
+    f,
+    sd,
+  );
+  return { r, ratio: (planeRatio as (l: readonly Landmark[], w: number, h: number) => number | null)(lm, w, h) };
 }
