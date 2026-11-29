@@ -109,8 +109,8 @@ describe('moteur de règles — variantes pathologiques synthétiques (côté at
   });
 
   it('marche normale synthétique : aucun pied tombant (ni possible ni probable), deux côtés', () => {
-    const out = assessGait(views('normal')).findings.filter(
-      (x) => ['foot_drop_steppage', 'dynamic_equinus_equinovarus', 'genu_recurvatum'].includes(x.id),
+    const out = assessGait(views('normal')).findings.filter((x) =>
+      ['foot_drop_steppage', 'dynamic_equinus_equinovarus', 'genu_recurvatum'].includes(x.id),
     );
     for (const f of out) expect(['absent', 'insufficient_data']).toContain(f.status);
   });
