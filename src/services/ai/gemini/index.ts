@@ -18,6 +18,7 @@ import {
   sharedAIActive,
 } from '../../db/local/settings.ts';
 import type { AiPort, AiRequest, AiResponse } from '../port.ts';
+import { noteAiError, noteAiOk } from './health.ts';
 
 // ---------- Consignes (en anglais : meilleure fiabilité), réponse demandée dans la langue du patient ----------
 const SYS = {
@@ -187,7 +188,11 @@ export async function gemini({
       .join('')
       .trim();
     if (!out && j.candidates?.[0]?.finishReason === 'MAX_TOKENS') throw new Error('gemini max tokens');
+    noteAiOk();
     return out;
+  } catch (e) {
+    noteAiError(e);
+    throw e;
   } finally {
     clearTimeout(tm);
   }

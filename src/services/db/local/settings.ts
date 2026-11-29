@@ -30,7 +30,8 @@ export interface Settings {
   selfView: boolean;
   guides: boolean;
   vibrate: boolean;
-  liveAI: boolean;
+  /** Coach IA en direct : `undefined` = jamais choisi → actif dès qu'une clé (ou un accès partagé) existe ; `false` = coupé par le patient. */
+  liveAI?: boolean | undefined;
   imageConsent: boolean | null;
   voiceRate: number;
   cueLevel: string;
@@ -53,7 +54,6 @@ const DEFAULT_SETTINGS: Settings = {
   selfView: true,
   guides: true,
   vibrate: true,
-  liveAI: false,
   imageConsent: null,
   voiceRate: 1,
   cueLevel: 'all',
@@ -64,6 +64,9 @@ const DEFAULT_SETTINGS: Settings = {
 };
 export const settings = (): Settings => ({ ...DEFAULT_SETTINGS, ...LS.get<Partial<Settings>>('mobilis.settings', {}) });
 export const saveSettings = (patch: Partial<Settings>): void => LS.set('mobilis.settings', { ...settings(), ...patch });
+
+/** Coach IA en direct effectif : le choix explicite du patient, sinon actif par défaut (la clé est vérifiée à part). */
+export const liveAIOn = (s: Settings = settings()): boolean => s.liveAI !== false;
 
 // Accès partagé actif : présent, valide et non expiré (la clé personnelle reste prioritaire ailleurs)
 export const sharedAIActive = (s: Settings = settings(), today: string = dayKey()): SharedAI | null => {
@@ -170,7 +173,7 @@ export function applySharedAI(
 // Consentement explicite pour envoyer une image de la caméra à Gemini (Loi 25 / RGPD) : sans « true », aucune image ne quitte l'appareil
 export const imageConsent = (s: Settings = settings()): boolean => s.imageConsent === true;
 export const setImageConsent = (v: unknown): void =>
-  saveSettings({ imageConsent: !!v, ...(v ? {} : { sendFrame: false, liveAI: false }) });
+  saveSettings({ imageConsent: !!v, ...(v ? {} : { sendFrame: false }) });
 export const clampRate = (v: unknown): number => {
   const n = +(v as number);
   return Number.isFinite(n) ? Math.max(0.8, Math.min(1.3, Math.round(n * 20) / 20)) : 1;

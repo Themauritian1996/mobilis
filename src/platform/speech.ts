@@ -58,6 +58,88 @@ async function tts(): Promise<TtsPlugin | false> {
   }
   return nativeTTS;
 }
+
+// ---------- Santé de la voix (affichée dans le Profil : « Tester la voix du coach ») ----------
+export interface VoiceHealth {
+  ok: boolean;
+  /** 'noEngine' : aucun moteur de synthèse vocale ; 'lang' : langue non prise en charge ; 'error' : autre échec. */
+  error: string | null;
+  via: 'native' | 'web' | null;
+  /** Variante de langue qui a fonctionné (ex. « fr-FR »). */
+  lang: string | null;
+}
+let health: VoiceHealth = { ok: true, error: null, via: null, lang: null };
+const noteVoice = (ok: boolean, error: string | null, via: 'native' | 'web', lang: string | null = null): void => {
+  health = { ok, error, via, lang };
+};
+export const voiceHealth = (): VoiceHealth => health;
+
+/** Variantes de langue à essayer, de la plus précise à la plus large (fr-CA → fr-FR → fr), la dernière réussie d'abord. */
+const goodLang = new Map<string, string>();
+export function voiceCandidates(lang?: string): string[] {
+  const info = langInfo(lang);
+  const pref = goodLang.get(info.id);
+  const list = [...info.voice];
+  return pref ? [pref, ...list.filter((x) => x !== pref)] : list;
+}
+const UNSUPPORTED = /not supported|unsupported|language/i;
+
+/**
+ * Voix native de l'APK. Le plugin REJETTE la parole si le moteur Android n'a pas la variante de langue demandée (ex. fr-CA
+ * absent, fr-FR présent) : on essaie donc les variantes suivantes au lieu de se taire. Résultat consultable (voiceHealth).
+ */
+export async function nativeSpeak(text: string, lang: string | undefined, interrupt: boolean): Promise<VoiceHealth> {
+  const T = await tts();
+  if (!T) {
+    noteVoice(false, 'noEngine', 'native');
+    return health;
+  }
+  const cands = voiceCandidates(lang);
+  const id = langInfo(lang).id;
+  for (let i = 0; i < cands.length; i++) {
+    const code = cands[i] as string;
+    try {
+      await T.speak({
+        text,
+        lang: code,
+        rate: clampRate(settings().voiceRate),
+        pitch: 1.0,
+        volume: 1.0,
+        category: 'playback',
+        queueStrategy: interrupt && i === 0 ? 0 : 1,
+      });
+      goodLang.set(id, code);
+      noteVoice(true, null, 'native', code);
+      return health;
+    } catch (e) {
+      const msg = String((e as { message?: unknown } | null)?.message ?? e);
+      console.warn('tts', code, msg);
+      if (!UNSUPPORTED.test(msg)) {
+        // moteur absent : échec réel ; interruption (stop) ou erreur d'énoncé : pas de nouvelle tentative (on ne redirait pas
+        // une parole périmée) et pas d'alarme
+        if (/not (yet )?initialized|not available/i.test(msg)) noteVoice(false, 'noEngine', 'native');
+        return health;
+      }
+    }
+  }
+  noteVoice(false, 'lang', 'native');
+  return health;
+}
+
+/**
+ * Teste la voix par le MÊME chemin que le coach (speak / speakAI), en attendant le résultat. Sans appel IA.
+ * `ai` : voix de la langue du coach (speakAI) ; sinon langue de l'app.
+ */
+export async function testVoice(text: string, { ai = false }: { ai?: boolean } = {}): Promise<VoiceHealth> {
+  const lang = ai ? getAiLang() : undefined;
+  if (isNative()) return nativeSpeak(text, lang, true);
+  if (!('speechSynthesis' in window)) {
+    noteVoice(false, 'noEngine', 'web');
+    return health;
+  }
+  speak(text, { interrupt: true, force: true, ...(lang ? { lang } : {}) });
+  return health;
+}
 // Coupe les voix de l'appareil (navigateur + native) seulement
 export function stopDeviceVoice(): void {
   try {
@@ -86,21 +168,13 @@ export function speak(
     stopAll({ fade: true, kind: 'rich' });
   }
   if (isNative()) {
-    void tts().then((T) => {
-      if (!T) return;
-      T.speak({
-        text,
-        lang: langInfo(lang).voice[0] as string,
-        rate: clampRate(settings().voiceRate),
-        pitch: 1.0,
-        volume: 1.0,
-        category: 'playback',
-        queueStrategy: interrupt ? 0 : 1,
-      }).catch((e: unknown) => console.warn('tts', e));
-    });
+    void nativeSpeak(text, lang, interrupt);
     return;
   }
-  if (!('speechSynthesis' in window)) return;
+  if (!('speechSynthesis' in window)) {
+    noteVoice(false, 'noEngine', 'web');
+    return;
+  }
   try {
     if (interrupt) speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
@@ -109,8 +183,9 @@ export function speak(
     if (v) u.voice = v;
     u.rate = clampRate(settings().voiceRate) * 1.05;
     speechSynthesis.speak(u);
+    noteVoice(true, null, 'web');
   } catch {
-    /* synthèse vocale indisponible */
+    noteVoice(false, 'error', 'web');
   }
 }
 

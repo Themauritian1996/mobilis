@@ -3,11 +3,11 @@
 // reste actif et se fonde UNIQUEMENT sur les angles mesurés (texte seul).
 import { type RomBrief, type RomStage, romPrompt } from '../../domains/outcomes/rom-coach.ts';
 import { gemini, langLine } from '../../services/ai/gemini/index.ts';
-import { aiKey, imageConsent, settings } from '../../services/db/local/settings.ts';
+import { aiKey, imageConsent, liveAIOn, settings } from '../../services/db/local/settings.ts';
 
 /** Coach IA d'amplitude actif : une clé (ou l'accès partagé) ET le réglage « Coach IA en direct » du profil. */
 export const romCoachEnabled = (): boolean =>
-  !!aiKey() && !!settings().liveAI && (typeof navigator === 'undefined' || navigator.onLine !== false);
+  !!aiKey() && liveAIOn(settings()) && (typeof navigator === 'undefined' || navigator.onLine !== false);
 
 /** Interroge Gemini pour un moment du coach d'amplitude ; l'image (JPEG base64) n'est envoyée qu'avec le consentement. */
 export async function askRomCoach(
