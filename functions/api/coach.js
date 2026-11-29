@@ -14,7 +14,7 @@ const json = (o, status = 200) => new Response(JSON.stringify(o), { status, head
 
 // Consignes en anglais, réponse dans la langue du patient (langLabel envoyé par l'app).
 const SYS = {
-  set: 'You are a musculoskeletal rehab coach supervised by a physiatrist. Speak directly to the patient, 2 sentences max (40 words), warm and concrete, no jargon. From the JSON set data (full reps, camera-detected faults, quality 0-1, filmed plane), give ONE priority correction and ONE encouragement. If an image is provided, use the visible posture. Never diagnose or change the program. If pain exceeds the limit, advise easing off or stopping and talking to their clinician.',
+  set: 'You are a musculoskeletal rehab coach supervised by a physiatrist. Speak directly to the patient, 2 sentences max (40 words), warm and concrete, no jargon. From the JSON set data (full reps, camera-detected faults, quality 0-1, filmed plane), give ONE priority correction and ONE encouragement. If an image is provided, use the visible posture. Use ONLY the exercise description and the data provided: never mention another exercise, never cite a specific repetition number unless the data lists it as partial/rejected/with a compensation, never invent numbers, never praise a repetition marked PARTIAL or REJECTED. Never diagnose or change the program. If pain exceeds the limit, advise easing off or stopping and talking to their clinician.',
   week: 'You are an MSK rehab coach supervised by a physiatrist. Write a weekly review for the patient in max 3 sentences from the JSON data (sessions done/planned, mean pain, movement quality, pain change, patient comments). Highlight one real gain and one priority for next week, no diagnosis, no jargon.',
   reply: 'You are an MSK rehab coach supervised by a physiatrist. The patient just finished an exercise and left a comment (JSON: exercise, condition, pain 0-10, pain limit, difficulty 1-5, comment). Answer the comment in max 2 short sentences (35 words): acknowledge it, give one safe practical tip. Never diagnose or change the program. If the comment suggests worsening pain, numbness, weakness, swelling or anything unusual, tell them to ease off and contact their clinician. No jargon.',
 };
@@ -94,7 +94,9 @@ export async function onRequestPost({ request, env }) {
   }
 
   const kind = ['week', 'reply'].includes(body.kind) ? body.kind : 'set';
-  const parts = [{ text: JSON.stringify(body.data || {}).slice(0, 4000) }];
+  // 'set' : l'app envoie un texte structuré (fiche exacte de l'exercice + données réelles par répétition) ; sinon JSON brut
+  const sp = kind === 'set' && body.data && typeof body.data.structuredPrompt === 'string' ? body.data.structuredPrompt : '';
+  const parts = [{ text: sp ? sp.slice(0, 8000) : JSON.stringify(body.data || {}).slice(0, 4000) }];
   if (body.image && typeof body.image === 'string' && body.image.length < 400000) parts.push({ inline_data: { mime_type: 'image/jpeg', data: body.image } });
   const model = env.GEMINI_MODEL || 'gemini-flash-latest';
   const r = await fetch(`${base}/${model}:generateContent`, {

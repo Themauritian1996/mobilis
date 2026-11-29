@@ -1,1 +1,1 @@
-export * from '@src/services/ai/gemini/live.ts';
+export * from '@src/ui/compat/live.ts';

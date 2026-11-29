@@ -21,7 +21,7 @@ import type { AiPort, AiRequest, AiResponse } from '../port.ts';
 
 // ---------- Consignes (en anglais : meilleure fiabilité), réponse demandée dans la langue du patient ----------
 const SYS = {
-  set: 'You are a musculoskeletal rehab coach supervised by a physiatrist. Speak directly to the patient, 2 sentences max (40 words), warm and concrete, no jargon. From the JSON set data (full reps, camera-detected faults, quality 0-1, filmed plane), give ONE priority correction and ONE encouragement. If an image is provided, use the visible posture. Never diagnose or change the program. If pain exceeds the limit, advise easing off or stopping and talking to their clinician.',
+  set: 'You are a musculoskeletal rehab coach supervised by a physiatrist. Speak directly to the patient, 2 sentences max (40 words), warm and concrete, no jargon. From the JSON set data (full reps, camera-detected faults, quality 0-1, filmed plane), give ONE priority correction and ONE encouragement. If an image is provided, use the visible posture. Use ONLY the data provided: never mention another exercise, never cite a specific repetition number unless the data lists it as partial/rejected, never invent numbers. Never diagnose or change the program. If pain exceeds the limit, advise easing off or stopping and talking to their clinician.',
   week: 'You are an MSK rehab coach supervised by a physiatrist. Write a weekly review for the patient in max 3 sentences from the JSON data (sessions done/planned, mean pain, movement quality, pain change, patient comments). Highlight one real gain and one priority for next week, no diagnosis, no jargon.',
   reply:
     'You are an MSK rehab coach supervised by a physiatrist. The patient just finished an exercise and left a comment (JSON: exercise, condition, pain 0-10, pain limit, difficulty 1-5, comment). Answer the comment in max 2 short sentences (35 words): acknowledge it, give one safe practical tip. Never diagnose or change the program. If the comment suggests worsening pain, numbness, weakness, swelling or anything unusual, tell them to ease off and contact their clinician. No jargon.',
@@ -214,22 +214,38 @@ export async function callProxy(body: object): Promise<string> {
 
 /** Commentaire du coach : type de demande ('set' fin de série, 'week' revue, 'reply' réponse au commentaire du patient). */
 export type CoachKind = keyof typeof SYS;
-export async function askCoach(kind: CoachKind, d: unknown, imageB64?: string | null): Promise<string> {
+export interface CoachPrompt {
+  /** Rôle + règles de fond (en anglais) ; la règle de langue est ajoutée ici. */
+  readonly system: string;
+  /** Texte utilisateur : fiche de l'exercice + données mesurées (remplace le JSON brut). */
+  readonly text: string;
+}
+export async function askCoach(
+  kind: CoachKind,
+  d: unknown,
+  imageB64?: string | null,
+  prompt?: CoachPrompt | null,
+): Promise<string> {
   const key = aiKey();
   if (!navigator.onLine) throw new Error('offline');
   if (!imageConsent()) imageB64 = null;
   if (key) {
-    const parts: GeminiPart[] = [{ text: JSON.stringify(d) }];
+    const parts: GeminiPart[] = [{ text: prompt ? prompt.text : JSON.stringify(d) }];
     if (imageB64) parts.push({ inline_data: { mime_type: 'image/jpeg', data: imageB64 } });
     return gemini({
       key,
-      sys: `${SYS[kind]} ${langLine()}`,
+      sys: `${prompt ? prompt.system : SYS[kind]} ${langLine()}`,
       parts,
       maxTokens: 160,
       timeout: kind === 'week' ? 15000 : 8000,
     });
   }
-  return callProxy({ data: d, image: imageB64 || null, kind });
+  // Relais du site : le serveur garde sa propre consigne ; le contexte structuré part dans les données
+  return callProxy({
+    data: prompt ? { ...(d as object), structuredPrompt: prompt.text } : d,
+    image: imageB64 || null,
+    kind,
+  });
 }
 
 /** Port IA (AiPort) : Gemini direct ou relais ; refuse toute image sans le consentement de l'utilisateur. */

@@ -1,6 +1,7 @@
 // Coach : textes locaux (repli hors ligne / sans clé) et commentaires de fin de série. Les appels à l'IA et la voix sont
 // injectés (le domaine ne connaît ni Gemini ni l'appareil) : voir src/ui/compat/coach.ts pour le branchement v1.15.
 import { CUES, t, tp, tr } from '../../core/i18n/engine.ts';
+import { verifySetComment } from './coach-context.ts';
 
 /** Données d'un commentaire de série ou de semaine (forme produite par la séance et par la revue hebdomadaire). */
 export interface CoachData {
@@ -40,6 +41,10 @@ export interface CoachReply {
   text: string;
   source: 'gemini' | 'local';
   capped?: boolean;
+  /** Texte de l'IA rejeté par le contrôle local (autre exercice, répétition ou chiffre absent des données…) : raisons. */
+  rejected?: readonly string[];
+  /** Texte de l'IA abrégé par le contrôle local (phrases non fondées retirées). */
+  trimmed?: boolean;
 }
 
 /** Ce que le domaine attend du monde extérieur. */
@@ -58,7 +63,13 @@ export function createCoachComments(backend: CoachBackend): {
     async coachComment(d, imageB64) {
       try {
         const txt = await backend.ask(d.kind === 'week' ? 'week' : 'set', d, imageB64);
-        if (txt) return { text: txt, source: 'gemini' };
+        if (txt) {
+          if (d.kind === 'week') return { text: txt, source: 'gemini' };
+          // Contrôle local : un texte qui ne colle pas aux données de la série n'est jamais dit au patient
+          const v = verifySetComment(d, txt);
+          if (!v.ok) return { text: localComment(d), source: 'local', capped: backend.capped(), rejected: v.reasons };
+          return { text: v.text, source: 'gemini', ...(v.reasons.length ? { trimmed: true } : {}) };
+        }
       } catch {
         /* repli local */
       }

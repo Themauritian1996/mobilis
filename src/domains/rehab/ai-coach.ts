@@ -7,6 +7,15 @@
 // L'appel à l'IA est injecté (voir src/ui/compat/ai-coach.ts) : le domaine ne connaît ni Gemini ni la clé.
 import { CUES, aiLangInfo, tr, type Localized } from '../../core/i18n/engine.ts';
 import { fineKind, planeText, type ViewedExercise } from '../../vision/exercise-view.ts';
+import {
+  GROUNDING_RULES,
+  exerciseBrief,
+  exerciseSection,
+  factsOf,
+  verifyCoachText,
+  type ExerciseLike,
+  type RepVerdict,
+} from './coach-context.ts';
 
 export { fineKind, planeText };
 
@@ -64,9 +73,12 @@ export interface PreciseContext {
   tempo?: string | undefined;
 }
 
-function sysPrompt(c: PreciseContext): string {
+function sysPrompt(c: PreciseContext, metricInfo: Readonly<Record<string, string>> = {}): string {
+  const brief = exerciseBrief(c.ex as unknown as ExerciseLike, c.exercise, metricInfo, c.plane);
   return `You are an expert musculoskeletal physiotherapy assistant, supervised by a physiatrist, checking a patient's exercise form from a 2D phone camera.
-Exercise: ${c.exercise}. Patient condition: ${c.condition}. Camera: ${planeText(c)}.
+${exerciseSection(brief, { plane: c.plane })}
+Patient condition: ${c.condition}. Camera: ${planeText(c)}. Mode: ${c.mode}.
+${GROUNDING_RULES}
 Correct technique (authored by the clinician): ${c.steps.join(' ')}
 The image is the key frame of the movement with the app's skeleton overlay (red joints = a measured fault; for hand exercises, the 21-point hand skeleton). The image may be mirrored.
 ${c.ex && fineKind(c.ex) ? `If the ${fineKind(c.ex)} is not clearly visible in the image, answer cue "${fineKind(c.ex)}InView" with confidence 1.` : ''}
@@ -112,6 +124,10 @@ export interface PreciseMeasures {
   checks?: MeasuredCheck[];
   faults?: string[];
   move?: string;
+  /** Verdict du compteur local pour cette répétition (voir `RepVerdict`) : le coach ne la félicite jamais si 'partial'/'rejected'. */
+  status?: 'valid' | 'partial' | 'rejected';
+  /** Raison (anglais) du verdict local. */
+  reason?: string;
 }
 
 /** Réponse JSON de l'IA. */
@@ -198,6 +214,10 @@ function describe(
       `Check "${c.cue}": ${info(c.metric)}${c.relative ? ' (change from the start position)' : ''} = ${c.value}, allowed ${c.kind === 'max' ? '≤' : '≥'} ${c.limit} → ${c.kind === 'max' ? (c.value > c.limit ? 'FAULT' : 'ok') : c.value < c.limit ? 'FAULT' : 'ok'}.`,
     );
   if (meas.faults?.length) lines.push(`Faults flagged by the app this rep: ${meas.faults.join(', ')}.`);
+  if (meas.status)
+    lines.push(
+      `Local counter verdict for this repetition: ${meas.status.toUpperCase()}${meas.reason ? ` (${meas.reason})` : ''}.${meas.status === 'valid' ? '' : ' Do NOT praise it.'}`,
+    );
   if (meas.move) lines.push(meas.move);
   return lines.join('\n');
 }
@@ -230,6 +250,7 @@ export interface RecentRep {
   n: number;
   romPct: number;
   faults?: string[];
+  status?: 'valid' | 'partial' | 'rejected';
 }
 
 export interface PreciseCoach {
@@ -238,6 +259,11 @@ export interface PreciseCoach {
     meas: PreciseMeasures | null | undefined,
     recent?: RecentRep[],
   ): Promise<void>;
+  /**
+   * Reçoit le verdict du compteur local d'une répétition (peut précéder ou suivre `review`). Tant que le dernier verdict est
+   * 'partial' / 'rejected', aucune félicitation n'est prononcée ; la répétition suivante valide lève cette réserve.
+   */
+  repVerdict(v: RepVerdict): void;
   stop(): void;
   readonly busy: boolean;
 }
@@ -254,7 +280,12 @@ export function createPreciseCoach(
   const key = deps.key;
   const allowed = allowedFor(ctx.ex, ctx.plane, ctx.mode);
   const ids = [...allowed.cues, ...allowed.keys.map((k) => k.id)];
-  const sys = sysPrompt(ctx);
+  const sys = sysPrompt(ctx, deps.metricInfo);
+  const facts = factsOf({
+    brief: exerciseBrief(ctx.ex as unknown as ExerciseLike, ctx.exercise, deps.metricInfo, ctx.plane),
+    reps: [],
+  });
+  let lastVerdict: RepVerdict | null = null;
   const list = [
     ...allowed.cues.map(
       (c) => `- ${c}: ${CUES[c]?.en}${allowed.measured.has(c) ? ' (measured by the app)' : ' (visual only)'}`,
@@ -279,7 +310,7 @@ export function createPreciseCoach(
     try {
       const parts: Record<string, unknown>[] = [
         {
-          text: `Allowed corrections:\n${list}\n\nMeasurements:\n${describe(meas, ctx, deps.metricInfo)}${recent.length ? `\nPrevious reps: ${recent.map((r) => `#${r.n} range ${r.romPct}%${r.faults?.length ? ' faults ' + r.faults.join('/') : ''}`).join('; ')}` : ''}`,
+          text: `Allowed corrections:\n${list}\n\nMeasurements:\n${describe(meas, ctx, deps.metricInfo)}${recent.length ? `\nPrevious reps: ${recent.map((r) => `#${r.n} range ${r.romPct}%${r.status && r.status !== 'valid' ? ' ' + r.status.toUpperCase() : ''}${r.faults?.length ? ' faults ' + r.faults.join('/') : ''}`).join('; ')}` : ''}`,
         },
       ];
       if (frameB64) parts.push({ inline_data: { mime_type: 'image/jpeg', data: frameB64 } });
@@ -296,6 +327,14 @@ export function createPreciseCoach(
         return;
       }
       if (v.kind === 'ok') {
+        // le compteur local prime : jamais d'encouragement après une répétition partielle / rejetée, ni de texte non fondé
+        const st = meas?.status ?? lastVerdict?.status;
+        const chk = verifyCoachText(v.text, facts, { lastVerdict: lastVerdict, maxSentences: 1, maxWords: 12 });
+        if ((st && st !== 'valid') || !chk.ok) {
+          pending = false;
+          return;
+        }
+        v.text = chk.text;
         okCount++;
         if (okCount % 3 !== 1 || !v.text) {
           pending = false;
@@ -318,6 +357,9 @@ export function createPreciseCoach(
   }
   return {
     review,
+    repVerdict(v) {
+      lastVerdict = v;
+    },
     stop() {
       stopped = true;
       onState('off');
