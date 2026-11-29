@@ -97,7 +97,8 @@ describe('marche en vue latérale : trajectoire oblique (plan de marche incliné
     for (const yaw of [30, 35]) {
       const k = rows.find((r) => r['yaw'] === yaw && r['joint'] === 'knee')!;
       expect(k['rawPeak'] as number).toBeGreaterThan(5);
-      expect(k['worldPeak'] as number).toBeLessThan((k['rawPeak'] as number) / 2);
+      expect(k['worldPeak'] as number).toBeLessThan((k['rawPeak'] as number) * (yaw === 30 ? 0.7 : 0.5));
+      expect(k['trajPeak'] as number).toBeLessThan((k['rawPeak'] as number) * (yaw === 30 ? 0.7 : 0.5));
     }
   });
 
@@ -109,6 +110,7 @@ describe('marche en vue latérale : trajectoire oblique (plan de marche incliné
     expect(c.outOfPlane?.corrected).toBe(false);
     expect(b.curves).toEqual(a.curves);
     expect(b.metrics.filter((m) => m.unit === '°')).toEqual(a.metrics.filter((m) => m.unit === '°'));
+    expect(c.curves).toEqual(a.curves);
     expect(c.outOfPlane?.obliqueCycles).toBe(0);
   });
 

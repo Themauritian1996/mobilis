@@ -474,6 +474,12 @@ export function generateGait(input: Partial<SyntheticParams> = {}): { frames: Ga
     const u1 = Math.max(1e-12, rnd());
     return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * rnd());
   };
+  // bruit des worldLandmarks : générateur séparé (les repères image restent identiques avec ou sans « monde »)
+  const wrnd = mulberry32(p.seed + 7919);
+  const wgauss = (): number => {
+    const u1 = Math.max(1e-12, wrnd());
+    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * wrnd());
+  };
   const near: Side | null = p.view === 'sagittal-left' ? 'L' : p.view === 'sagittal-right' ? 'R' : null;
   const farIdx = near === 'L' ? [26, 28, 30, 32] : near === 'R' ? [25, 27, 29, 31] : [];
   let dropUntil = -1;
@@ -496,9 +502,9 @@ export function generateGait(input: Partial<SyntheticParams> = {}): { frames: Ga
       hr = c[24]!;
     const o = { X: (hl.X + hr.X) / 2, Y: (hl.Y + hr.Y) / 2, Z: (hl.Z + hr.Z) / 2 };
     const worldLandmarks = c.map((q) => ({
-      x: q.X - o.X + W.noiseXY * gauss(),
-      y: q.Y - o.Y + W.noiseXY * gauss(),
-      z: q.Z - o.Z + W.noiseZ * gauss(),
+      x: q.X - o.X + W.noiseXY * wgauss(),
+      y: q.Y - o.Y + W.noiseXY * wgauss(),
+      z: q.Z - o.Z + W.noiseZ * wgauss(),
       visibility: 0.9,
     }));
     return { t: times[i]! * 1000, landmarks, worldLandmarks };
