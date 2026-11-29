@@ -357,7 +357,7 @@ export class MoveMonitor {
     if (this.said >= MoveMonitor.MAX_PER_TRIAL || s.now - this.lastSay < MoveMonitor.GAP) return null;
     const travel = Math.abs(s.deg - (this.start as number));
     let trig: MoveTrigger | null = null;
-    if (!this.begun && travel > Math.max(6, this.minTravel * 0.4)) {
+    if (!this.begun && travel > Math.max(6, Math.min(12, this.minTravel * 0.4))) {
       this.begun = true;
       trig = 'started';
     } else if (this.begun && this.speed > this.fastLimit) trig = 'fast';

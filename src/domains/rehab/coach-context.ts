@@ -109,6 +109,11 @@ interface CoachNote {
   readonly note: string;
   readonly forbidden?: readonly RegExp[];
 }
+/** Libellé clinique des gardes du suivi (condition qui invalide la répétition). */
+const GUARDS: Readonly<Record<string, string>> = {
+  guardOpenHand: 'the hand closes into a fist (it must stay open between fingertip touches)',
+};
+
 export const COACH_NOTES: Readonly<Record<string, CoachNote>> = {
   thumb_opp: {
     note: 'This is a SEQUENCE: the thumb tip touches the pad of each finger one after the other (index, middle, ring, little), then the hand reopens between fingers. It is NOT a single thumb–index ring: never ask for a "perfect circle/round O" between thumb and index. The key point "Make an O, not a D" only means: keep the thumb joint rounded (not hyperextended) while touching a fingertip.',
@@ -189,7 +194,9 @@ export function exerciseBrief(
         `A repetition is full when the tracked movement (${mi(spec.metric)}) reaches the prescribed range${spec.delta !== undefined ? ` (change of ${spec.delta} from the start position)` : spec.from !== undefined && spec.to !== undefined ? ` (from ${spec.from} to ${spec.to})` : ''}${spec.minRepSec ? `, takes at least ${spec.minRepSec}s, ` : ', '}and shows no measured fault.`,
       );
     if (spec.guard)
-      validity.push(`Guard: the repetition is rejected when "${CUES[spec.guard.cue]?.en || spec.guard.cue}".`);
+      validity.push(
+        `Guard: the repetition is rejected when ${GUARDS[spec.guard.cue] ?? `"${CUES[spec.guard.cue]?.en || spec.guard.cue}"`}.`,
+      );
     const faults = (spec.checks || []).map((c) => CUES[c.cue]?.en || c.cue);
     if (faults.length) validity.push(`Measured faults: ${faults.join('; ')}.`);
   }

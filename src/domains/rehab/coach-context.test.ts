@@ -71,9 +71,17 @@ describe('fiche de l’exercice (bibliothèque)', () => {
 describe('prompt construit : opposition du pouce', () => {
   it('contient l’exercice exact, la précision « pas un rond pouce-index », les données par répétition et les règles', () => {
     const p = buildSetPrompt(
-      setData(reps10.map((r) => ({ n: r.n, status: r.status, rangePct: r.romPct, sec: r.durSec, faults: [], reason: r.reason }))),
+      setData(
+        reps10.map((r) => ({
+          n: r.n,
+          status: r.status,
+          rangePct: r.romPct,
+          sec: r.durSec,
+          faults: [],
+          reason: r.reason,
+        })),
+      ),
     );
-    // eslint-disable-next-line no-console
     if (process.env['SHOW_PROMPT']) console.log(`${p.system}\n\n${p.text}`);
     expect(p.text).toContain('Name: Thumb opposition (French: Opposition du pouce)');
     expect(p.text).toContain('Touch each fingertip with the thumb tip, making an “O”.');
@@ -174,7 +182,13 @@ describe('verdict d’une répétition (API du coach en direct)', () => {
       reason: 'wrong movement',
     });
     expect(verdictFromRepRecord({ n: 4, full: true, status: 'partial' }).status).toBe('partial');
-    const v = verdictFromRepRecord({ n: 5, full: false, dur: 0.4, faults: ['slow'], meas: { romPct: 70, minRepSec: 1 } });
+    const v = verdictFromRepRecord({
+      n: 5,
+      full: false,
+      dur: 0.4,
+      faults: ['slow'],
+      meas: { romPct: 70, minRepSec: 1 },
+    });
     expect(v.reason).toContain('too fast');
     expect(v.reason).toContain('range reached 70%');
   });
@@ -192,11 +206,18 @@ describe('résumé de série : faux client IA, filtrage et repli local', () => {
   });
 
   it('texte conforme → gardé ; texte à contresens → repli local sans jamais être dit', async () => {
-    const answers = ['Beautiful controlled touches, keep it up.', 'Form a perfect circle with thumb and index.', 'Your 8th rep was weak.'];
+    const answers = [
+      'Beautiful controlled touches, keep it up.',
+      'Form a perfect circle with thumb and index.',
+      'Your 8th rep was weak.',
+    ];
     let i = 0;
     const ask = vi.fn(async () => answers[i++] as string);
     const c = createCoachComments({ ask, capped: () => false });
-    expect(await c.coachComment(data)).toMatchObject({ source: 'gemini', text: 'Beautiful controlled touches, keep it up.' });
+    expect(await c.coachComment(data)).toMatchObject({
+      source: 'gemini',
+      text: 'Beautiful controlled touches, keep it up.',
+    });
     const bad = await c.coachComment(data);
     expect(bad.source).toBe('local');
     expect(bad.rejected).toContain('forbidden_advice');

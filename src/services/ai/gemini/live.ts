@@ -153,7 +153,10 @@ export function verdictOfInfo(i: LiveEventInfo): LiveRepVerdict {
     status,
     romPct: i.romPct ?? null,
     durSec: i.dur ?? null,
-    reason: status === 'valid' ? null : i.reason || (i.romPct != null ? `range reached ${i.romPct}% of target` : null),
+    reason:
+      status === 'valid'
+        ? null
+        : i.reason || (i.romPct !== null && i.romPct !== undefined ? `range reached ${i.romPct}% of target` : null),
     faults: i.faults ?? [],
   };
 }
@@ -278,7 +281,7 @@ export function startLiveCoach(o: LiveOptions): LiveCoach {
     const i = e.info || {};
     if (e.kind === 'rep') {
       const v = verdictOfInfo(i);
-      return `Rep ${i.n ?? '?'} just finished — local counter says ${v.status.toUpperCase()}${v.reason ? ` (${v.reason})` : ''}${i.romPct !== undefined && i.romPct !== null ? `, reached ${i.romPct}% of the target range` : ''}${(i.faults || []).length ? `, faults: ${(i.faults as string[]).join(', ')}` : ', no fault'}${v.status === 'valid' ? '' : '. Do NOT praise it'}`;
+      return `Rep ${i.n ?? '?'} just completed (local counter: ${v.status.toUpperCase()}${v.reason ? `, ${v.reason}` : ''})${i.romPct !== undefined && i.romPct !== null ? `, reached ${i.romPct}% of the target range` : ''}${(i.faults || []).length ? `, faults: ${(i.faults as string[]).join(', ')}` : ', no fault'}${v.status === 'valid' ? '' : '. Do NOT praise it'}`;
     }
     if (e.kind === 'fault') return `The app just measured a fault: ${i.fault}`;
     if (e.kind === 'lost')
@@ -616,7 +619,7 @@ export function startLiveCoach(o: LiveOptions): LiveCoach {
         romPct: v.romPct ?? null,
         faults: [...(v.faults || [])],
         ...(v.reason ? { reason: v.reason } : {}),
-        ...(v.durSec != null ? { dur: v.durSec } : {}),
+        ...(v.durSec !== null && v.durSec !== undefined ? { dur: v.durSec } : {}),
       });
     },
     stop() {

@@ -1,11 +1,7 @@
 // Branchement du coach vocal d'amplitude (domains/outcomes/rom-coach.ts) sur Gemini (services/ai/gemini).
 // Consentement image : une image n'est jointe que si l'utilisateur y a consenti (imageConsent) ; sans consentement, le coach
 // reste actif et se fonde UNIQUEMENT sur les angles mesurés (texte seul).
-import {
-  type RomBrief,
-  type RomStage,
-  romPrompt,
-} from '../../domains/outcomes/rom-coach.ts';
+import { type RomBrief, type RomStage, romPrompt } from '../../domains/outcomes/rom-coach.ts';
 import { gemini, langLine } from '../../services/ai/gemini/index.ts';
 import { aiKey, imageConsent, settings } from '../../services/db/local/settings.ts';
 
