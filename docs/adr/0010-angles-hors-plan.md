@@ -51,6 +51,39 @@ n'est pas récupérable) et ne voit pas une inclinaison de < 15–20° dans ces 
 ± 0,15 %), le monde seul a 3–4,6° d'erreur, le corrigé 1,7–7°, la fusion ≤ 4° dans tous les cas testés : la fusion
 pondérée est la plus stable. Le 2D corrigé sert seul quand les `worldLandmarks` manquent.
 
+### Amendement (2026-11-29) — épaule dans le plan anatomique, consigne d'orientation, plan de l'angle
+Cas réel (APK 2.0.2, « Épaule — abduction », de face, rejeu `tools/replay`) : bras le long du corps lu 25–35°,
+« Fais face à la caméra » affiché en permanence alors que le patient était de face, essais jamais validés. Causes :
+(1) branche fixe = ligne épaule → hanche du même côté, penchée vers le dedans de 7–10° (hanches plus étroites que les
+épaules) ; (2) l'angle 3D « intérieur » tronc–bras est l'élévation totale : un bras au repos à 15–30° en avant du tronc
+le gonfle d'autant, et le signal `outOfPlane` (inclinaison du BRAS) était présenté comme un défaut d'orientation du
+TRONC, sans jamais être effacé.
+* **Convention clinique** (Norkin & White, *Measurement of Joint Motion*, 5e éd., 2016 — `to_verify` (page) ;
+  guide OT CC BY-NC « Shoulder ROM » — `verified`) : abduction = branche fixe parallèle au sternum (ligne médiane du
+  tronc), branche mobile le long de l'humérus, plan frontal, 0° = bras le long du corps ; flexion = branche fixe le
+  long de la ligne médiane latérale du tronc, plan sagittal. Abduction : référence = milieu des épaules → milieu des
+  hanches (repli : épaule → hanche du même côté si une hanche manque).
+* **Plan anatomique** (`goniometry.ts`, `planarShoulder`) : le bras est projeté dans le plan frontal (abduction) ou
+  sagittal (flexion) d'un repère du tronc tiré des `worldLandmarks` (bas = milieu des épaules → milieu des hanches,
+  latéral = axe des épaules orthogonalisé, normale orientée vers le nez : indépendant du miroir). Tronc tourné de
+  < 12° autour de son axe (`PLANE_TH.trunkDeadDeg`, rotation mesurée par l'axe des épaules ; l'inclinaison du tronc en
+  profondeur, 10–15° sur les données réelles quand le téléphone n'est pas à hauteur de poitrine, ne compte pas) :
+  l'image EST le plan anatomique, angle 2D exact ; fondu vers la projection 3D sur 15° ; > 30° : `trunkOff`.
+  Bras sorti du plan de plus de 35° alors qu'il est élevé de ≥ 25° : `limbOff`. `outOfPlane = trunkOff || limbOff`.
+* **Autres tests** (coude, genou, hanche, cheville) : inchangés, mais `measure()` classe `outOfPlane` en `trunkOff`
+  (rotation du tronc > 30°) ou `limbOff` ; et le fondu 2D → 3D tient compte de l'inclinaison du **plan de l'angle**
+  (deux segments presque verticaux restent dans le plan de l'image quand le corps pivote mais l'angle est projeté de
+  travers : coude 140°, corps tourné de 35° → +6° corrigé à < 0,5°). Ce terme ne touche pas au signalement.
+* **Consigne** (`rom.ts`, `PlaneCue`) : « Fais face à la caméra » / « Tourne-toi de côté » seulement si le tronc est
+  mal orienté ; membre hors plan → « Lève le bras sur le côté, dans le plan du corps » (abduction), « Lève le bras
+  droit devant toi… » (flexion), consigne générique sinon ; affichée après 0,5 s de condition vraie, effacée après
+  0,5 s de condition fausse ; une seule à la fois (tronc avant membre).
+* **Maintien** (`HoldDetector`) : bande ± 2·tol, valeurs aberrantes isolées tolérées, valeur = médiane de la moitié
+  récente de la fenêtre (maximum stable) ; un plateau plus haut au cours du même aller (sans retour au repos) met à
+  jour l'essai (`upgrade`) au lieu d'en créer un autre. Course minimale épaule 25 → 20°.
+* Limite connue : près de l'extension complète (coude, genou), le bruit de profondeur biaise l'angle 3D vers la
+  flexion (+4–10° avec z ± 3 cm synthétique) dès que le fondu s'active ; non corrigé ici.
+
 ### Marche (vue latérale, `src/domains/gait/out-of-plane.ts`)
 Les segments se déplacent dans le plan sagittal (vertical). Si ce plan fait un angle θ avec l'image, la composante
 avant est réduite d'un facteur c = cos(θ + β) / cos β (β = atan(X/Z), direction de visée ; c = 1 quand la marche est

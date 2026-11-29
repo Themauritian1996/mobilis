@@ -125,6 +125,20 @@ export function reconstruct(s: Segment): { world: V3 | null; corrected: V3 | nul
   return { world, corrected };
 }
 
+/** Inclinaison (°) du plan formé par deux vecteurs 3D (ou un vecteur et la verticale) par rapport au plan de l'image ;
+ *  null si les vecteurs sont presque alignés (plan mal défini : angle < 20° ou > 160°). */
+function planeTilt(v: readonly (V3 | null)[]): number | null {
+  const a = v[0];
+  const b = v.length > 1 ? v[1] : { x: 0, y: -1, z: 0 };
+  if (!a || !b) return null;
+  const c = { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x };
+  const nc = norm3(c),
+    na = norm3(a),
+    nb = norm3(b);
+  if (na < 1e-9 || nb < 1e-9 || nc / (na * nb) < Math.sin((20 * Math.PI) / 180)) return null;
+  return Math.acos(clamp(Math.abs(c.z) / nc, 0, 1)) * DEG;
+}
+
 /** Fonction d'angle appliquée aux vecteurs des segments (même ordre que `segs`). */
 export type AngleOf = (v: readonly V3[]) => number;
 
@@ -190,7 +204,12 @@ export function robustAngle(
     est = corrected as number;
     method = 'corrected';
   }
-  const a = clamp((tiltDeg - cfg.deadZoneDeg) / Math.max(1e-6, cfg.blendDeg), 0, 1);
+  // Le fondu tient compte aussi de l'inclinaison du PLAN de l'angle : deux segments presque verticaux restent chacun
+  // dans le plan de l'image quand le corps pivote, mais l'angle qu'ils forment est projeté de travers (cas réel
+  // vérifié : coude à 140°, corps tourné de 35° → +6° sans ce terme). N'influe pas sur le signalement `outOfPlane`.
+  const pt = planeTilt(rec.map((r) => r.world ?? r.corrected));
+  const blendTilt = pt === null ? tiltDeg : Math.max(tiltDeg, pt);
+  const a = clamp((blendTilt - cfg.deadZoneDeg) / Math.max(1e-6, cfg.blendDeg), 0, 1);
   const deg = a === 0 ? raw : raw + a * (est - raw);
   const span = Math.max(1e-6, cfg.maxTiltDeg - cfg.warnDeg);
   const tq = tiltDeg <= cfg.warnDeg ? 1 : clamp(1 - (0.7 * (tiltDeg - cfg.warnDeg)) / span, 0.3, 1);
