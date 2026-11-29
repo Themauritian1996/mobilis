@@ -15,7 +15,16 @@
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, statSync } from 'node:fs';
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+  existsSync,
+  statSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,7 +41,17 @@ export const DEFAULT_CROP = { x: 0, y: 220, w: 1080, h: 2120 };
 const FRAME_MAX = 960; // même plafond que l'app (train.ts / rom.ts : FRAME_MAX)
 
 function parseArgs(argv) {
-  const a = { _: [], maxFps: 25, hands: 2, pose: true, handsOn: true, limit: 0, mirror: false, keep: false, crop: DEFAULT_CROP };
+  const a = {
+    _: [],
+    maxFps: 25,
+    hands: 2,
+    pose: true,
+    handsOn: true,
+    limit: 0,
+    mirror: false,
+    keep: false,
+    crop: DEFAULT_CROP,
+  };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     if (k === '--out') a.out = argv[++i];
@@ -58,7 +77,12 @@ function run(cmd, args) {
 }
 
 const r5 = (n) => Math.round(n * 1e5) / 1e5;
-const pt = (l) => ({ x: r5(l.x), y: r5(l.y), z: r5(l.z ?? 0), ...(l.visibility !== undefined ? { visibility: r5(l.visibility) } : {}) });
+const pt = (l) => ({
+  x: r5(l.x),
+  y: r5(l.y),
+  z: r5(l.z ?? 0),
+  ...(l.visibility !== undefined ? { visibility: r5(l.visibility) } : {}),
+});
 
 async function main() {
   const a = parseArgs(process.argv.slice(2));
@@ -68,20 +92,66 @@ async function main() {
   const { crop } = a;
 
   // 1. horodatages réels (ordre de présentation)
-  const probe = run('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time', '-of', 'csv=p=0', video]);
-  const stamps = probe.split('\n').map((s) => parseFloat(s)).filter(Number.isFinite).sort((x, y) => x - y);
+  const probe = run('ffprobe', [
+    '-v',
+    'error',
+    '-select_streams',
+    'v:0',
+    '-show_entries',
+    'frame=best_effort_timestamp_time',
+    '-of',
+    'csv=p=0',
+    video,
+  ]);
+  const stamps = probe
+    .split('\n')
+    .map((s) => parseFloat(s))
+    .filter(Number.isFinite)
+    .sort((x, y) => x - y);
   const t0 = stamps[0] ?? 0;
-  const info = JSON.parse(run('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'json', video])).streams[0];
+  const info = JSON.parse(
+    run('ffprobe', [
+      '-v',
+      'error',
+      '-select_streams',
+      'v:0',
+      '-show_entries',
+      'stream=width,height',
+      '-of',
+      'json',
+      video,
+    ]),
+  ).streams[0];
 
   // 2. images recadrées, réduites (plus grand côté ≤ 960 comme l'app), JPEG q=2
   const k = Math.min(1, FRAME_MAX / Math.max(crop.w, crop.h));
   const fw = Math.round(crop.w * k) & ~1,
     fh = Math.round(crop.h * k) & ~1;
   const dir = mkdtempSync(join(tmpdir(), 'replay-frames-'));
-  const vf = [`crop=${crop.w}:${crop.h}:${crop.x}:${crop.y}`, ...(a.mirror ? ['hflip'] : []), `scale=${fw}:${fh}`, "setpts=N/30/TB"].join(',');
-  run('ffmpeg', ['-v', 'error', '-i', video, '-vf', vf, '-fps_mode', 'passthrough', '-q:v', '2', join(dir, '%06d.jpg')]);
-  const files = readdirSync(dir).filter((f) => f.endsWith('.jpg')).sort();
-  if (files.length !== stamps.length) console.error(`attention : ${files.length} images pour ${stamps.length} horodatages`);
+  const vf = [
+    `crop=${crop.w}:${crop.h}:${crop.x}:${crop.y}`,
+    ...(a.mirror ? ['hflip'] : []),
+    `scale=${fw}:${fh}`,
+    'setpts=N/30/TB',
+  ].join(',');
+  run('ffmpeg', [
+    '-v',
+    'error',
+    '-i',
+    video,
+    '-vf',
+    vf,
+    '-fps_mode',
+    'passthrough',
+    '-q:v',
+    '2',
+    join(dir, '%06d.jpg'),
+  ]);
+  const files = readdirSync(dir)
+    .filter((f) => f.endsWith('.jpg'))
+    .sort();
+  if (files.length !== stamps.length)
+    console.error(`attention : ${files.length} images pour ${stamps.length} horodatages`);
 
   // décimation par horodatage
   const pick = [];
@@ -166,7 +236,11 @@ window.analyse = async (url) => {
       t: Math.round(t * 10) / 10,
       pose: r.pose ? r.pose.map(pt) : null,
       poseWorld: r.poseWorld ? r.poseWorld.map(pt) : null,
-      hands: r.hands.map((h) => ({ landmarks: h.landmarks.map(pt), world: h.world ? h.world.map(pt) : null, handedness: h.handedness })),
+      hands: r.hands.map((h) => ({
+        landmarks: h.landmarks.map(pt),
+        world: h.world ? h.world.map(pt) : null,
+        handedness: h.handedness,
+      })),
     });
     if (i % 100 === 0) console.error(`  ${i}/${todo.length} (${Math.round((Date.now() - started) / 1000)} s)`);
   }
@@ -179,11 +253,23 @@ window.analyse = async (url) => {
     video: basename(video),
     width: fw,
     height: fh,
-    source: { width: info.width, height: info.height, frames: files.length, durationMs: Math.round(((stamps.at(-1) ?? 0) - t0) * 1000) },
-    crop: { ...crop, note: 'zone caméra de l’enregistrement d’écran (barre d’état/boutons et barre du bas exclus) ; échelle uniforme vers width×height' },
+    source: {
+      width: info.width,
+      height: info.height,
+      frames: files.length,
+      durationMs: Math.round(((stamps.at(-1) ?? 0) - t0) * 1000),
+    },
+    crop: {
+      ...crop,
+      note: 'zone caméra de l’enregistrement d’écran (barre d’état/boutons et barre du bas exclus) ; échelle uniforme vers width×height',
+    },
     mirrorUndone: a.mirror,
-    handednessConvention: 'legacy @mediapipe/hands : étiquette pour une image MIROIR (selfie) ; image non retournée → inverser pour obtenir celle de tasks-vision',
-    models: { pose: '@mediapipe/pose modelComplexity 1', hands: `@mediapipe/hands modelComplexity 1, maxNumHands ${a.hands}` },
+    handednessConvention:
+      'legacy @mediapipe/hands : étiquette pour une image MIROIR (selfie) ; image non retournée → inverser pour obtenir celle de tasks-vision',
+    models: {
+      pose: '@mediapipe/pose modelComplexity 1',
+      hands: `@mediapipe/hands modelComplexity 1, maxNumHands ${a.hands}`,
+    },
     frames,
   };
   mkdirSync(dirname(resolve(out)), { recursive: true });

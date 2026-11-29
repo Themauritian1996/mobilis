@@ -861,9 +861,17 @@ export class Voicer {
 /** Mesure d'une image pendant l'essai (étape « measure » de l'écran d'amplitude) : valeur du test (avec correction hors plan
  *  si la calibration des segments est prête) et rapport épaules / tronc. Fonction pure partagée par l'écran et l'outil de rejeu
  *  (tools/replay). `lm` null → rien de mesuré. */
-type XY = { x: number; y: number };
+interface XY { x: number; y: number }
 export interface MeasuredFrame {
-  r: { deg: number; vis: number; q?: number; draw?: { c: XY; a: XY; b: XY } | null; outOfPlane?: boolean; tiltDeg?: number | null; method?: string } | null;
+  r: {
+    deg: number;
+    vis: number;
+    q?: number;
+    draw?: { c: XY; a: XY; b: XY } | null;
+    outOfPlane?: boolean;
+    tiltDeg?: number | null;
+    method?: string;
+  } | null;
   ratio: number | null;
 }
 export function measureFrame(
