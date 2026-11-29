@@ -735,3 +735,11 @@ button.chip, a.chip, .chip[role="button"] { min-height: 44px; padding-block: 8px
 .btn.danger.ghost, .btn.ghost.danger { color: var(--neg); border-color: color-mix(in srgb, var(--neg) 45%, var(--line)); background: transparent; }
 .rx-manage { margin-top: 8px; }
 input[type="range"] { width: 100%; min-height: 44px; }
+
+/* Pastille « Coach IA : actif / inactif — raison » (exercice et amplitude) */
+.coach-badge { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; max-width: 100%; padding: 6px 12px; min-height: 32px; border-radius: 16px; font-size: .78rem; font-weight: 600; line-height: 1.25; color: #fff; background: rgba(8, 14, 24, .78); border: 2px solid #888; }
+.coach-badge.on { border-color: #35c27a; }
+.coach-badge.warn { border-color: #ffb020; }
+.coach-badge.off { border-color: #ff6b6b; }
+.coach-badge a { color: #fff; text-decoration: underline; min-height: 44px; display: inline-flex; align-items: center; margin-block: -8px; }
+.stage > .coach-badge { position: absolute; z-index: 4; top: 64px; inset-inline-start: 12px; }

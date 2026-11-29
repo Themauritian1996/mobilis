@@ -87,6 +87,7 @@ import { askRomCoach, romCoachEnabled } from '../compat/rom-coach.ts';
 import { state, go, profile, updateProfile, syncProgress } from '../app-state.ts';
 import { icon } from '../components/icons.ts';
 import { toast } from '../components/toast.ts';
+import { mountCoachBadge } from '../components/coach-badge.ts';
 import { nav } from '../components/nav.ts';
 import { type Host, hostOf, isNil, roundTo } from '../util.ts';
 
@@ -521,6 +522,7 @@ export async function viewRom(
   root.innerHTML = `<div class="stage"><video playsinline muted hidden poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video><canvas class="overlay"></canvas>
     <div class="hud-top"><button class="icon-btn" data-r="close" aria-label="${esc(t('close'))}">${icon('close', 20)}</button><div class="hud-title"><b>${esc(tr(T.name))}</b><small>${esc(sd ? sideName(sd) + ' · ' : '')}${esc(t(T.view === 'side' ? 'rom_viewSide' : 'rom_viewFront'))}</small></div>
       <div class="hud-btns"><button class="icon-btn" data-r="flip" aria-label="${esc(t('camSwitch'))}">${icon('flip', 20)}</button></div></div>
+    <div id="cbadge"></div>
     <div class="rom-sidebig" hidden></div>
     <div class="counter rom-live" hidden><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" stroke="rgba(255,255,255,.18)" stroke-width="5" fill="none"/><circle id="rring" cx="50" cy="50" r="44" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" stroke-dasharray="${RING}" stroke-dashoffset="${RING}"/></svg><div class="val"><div><b id="rdeg">–</b><small id="rlbl"></small></div></div></div>
     <div class="cue" hidden><span></span></div>
@@ -554,6 +556,7 @@ export async function viewRom(
     S.active = false;
     S.camGen++;
     queue.clear();
+    stopBadge();
     cancelAnimationFrame(S.raf);
     clearTimeout(S.place?.timer);
     clearTimeout(S.start?.timer);
@@ -581,6 +584,7 @@ export async function viewRom(
     }
     root.remove();
   }
+  const stopBadge = mountCoachBadge($('#cbadge'));
   const leave = (): void => {
     close();
     if (history.length > 1) history.back();

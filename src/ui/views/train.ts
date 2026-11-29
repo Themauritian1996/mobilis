@@ -122,6 +122,7 @@ import {
 import { esc, sleep } from '../components/html.ts';
 import { icon, IC } from '../components/icons.ts';
 import { toast } from '../components/toast.ts';
+import { mountCoachBadge } from '../components/coach-badge.ts';
 import { mountFigs, figSvg, figureBlock } from '../components/figures.ts';
 
 /** Séance du jour (créée au besoin). */
@@ -327,7 +328,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     restTimer: 0,
     selfView: store.settings().selfView !== false,
     guides: store.settings().guides !== false,
-    liveAI: !!store.settings().liveAI && liveAvailable(),
+    liveAI: store.liveAIOn(store.settings()) && liveAvailable(),
     live: null,
     liveState: 'off',
     closed: false,
@@ -388,6 +389,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       <button class="icon-btn" data-t="replace" hidden aria-label="${t('pl_reframe')}" title="${t('pl_reframe')}">${icon('cam', 20)}</button>
       <button class="icon-btn" data-t="video" aria-pressed="true"></button>
       <button class="icon-btn" data-t="flip" aria-label="${t('camSwitch')}" title="${t('camSwitch')}">${icon('flip', 20)}</button></div></div>
+    <div id="cbadge"></div>
     <div class="vid-off" hidden>${icon('eyeOff', 18)} <span>${t('videoOffNote')}</span></div>
     <div class="depth" hidden><i style="height:0"></i></div>
     <div class="counter" hidden><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" stroke="rgba(255,255,255,.18)" stroke-width="5" fill="none"/><circle id="ring" cx="50" cy="50" r="44" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" stroke-dasharray="${RING}" stroke-dashoffset="${RING}"/></svg><div class="val"><div><b id="cnt">0</b><small id="cntlbl"></small></div></div></div>
@@ -575,9 +577,11 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     }
     if (T.stream) T.stream.getTracks().forEach((tk) => tk.stop());
     stopSpeech();
+    stopBadge();
     root.remove();
     if (!T.saved && !T.discard) void autosavePartial(); // sorti autrement que par « Abandonner » : on garde les séries terminées
   }
+  const stopBadge = mountCoachBadge($('#cbadge'), () => T.liveAI && T.liveState === 'error');
   cleanup.push(close);
   // Séries réellement faites (une série à 0 répétition / 0 s ne compte pas, sauf saisie manuelle)
   const validSets = (): SetRecord[] => validSetsOf(T.sets);
@@ -1259,7 +1263,8 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     // coach IA : seul, avec « coach IA » activé et une clé (3,5 s puis 12 s si ça ne s'arrange pas) ; sinon sur demande (bouton)
     if (
       !a.ok &&
-      store.settings().liveAI &&
+      store.liveAIOn(store.settings()) &&
+      liveAvailable() &&
       placeKey() &&
       !Pl.aiBusy &&
       ((Pl.aiN === 0 && now - Pl.t0 > 3500) || (Pl.aiN === 1 && now - Pl.t0 > 12000))

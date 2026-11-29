@@ -13,6 +13,9 @@ import { AppError } from '../../core/errors.ts';
 import { tp } from '../features/patients/strings.ts';
 import { icon } from '../components/icons.ts';
 import { toast } from '../components/toast.ts';
+import { coachBadgeState } from '../components/coach-badge.ts';
+import { testVoice, voiceHealth } from '../../platform/speech.ts';
+import { gemini, langLine } from '../../services/ai/gemini/index.ts';
 import { nav } from '../components/nav.ts';
 import { applyTheme } from '../components/nav.ts';
 import { langPicker } from '../components/design.ts';
@@ -99,7 +102,9 @@ export function viewProfile(): void {
       <div class="toggle" style="padding:12px 0 0"><span><span>${t('consentSetting')}</span><br><small class="muted">${t('consentSettingD')}</small></span>${sw('imageConsent', store.imageConsent(st))}</div>
       ${st.geminiKey ? `<button class="btn sm ghost danger" data-a="purgeKey" style="margin-top:12px">${t('purgeKey')}</button>` : ''}
       <div class="toggle" style="padding:12px 0 0"><span><span>${t('sendFrame')}</span><br><small class="muted">${t('sendFrameD')}</small></span>${sw('sendFrame', st.sendFrame)}</div>
-      <div class="toggle" style="padding:12px 0 0"><span><span>${t('liveAI')}</span><br><small class="muted">${t(store.aiKey() ? 'liveAID' : 'liveNeedKey')}</small></span>${sw('liveAI', !!st.liveAI)}</div>
+      <div class="toggle" style="padding:12px 0 0"><span><span>${t('liveAI')}</span><br><small class="muted">${t(store.aiKey() ? 'liveAID' : 'liveNeedKey')}</small></span>${sw('liveAI', store.liveAIOn(st))}</div>
+      <div id="coach-state" class="note" role="status" aria-live="polite" style="margin:8px 0 0"><b>${esc(coachBadgeState().text)}</b></div>
+      <button class="btn sm ghost" data-a="voiceTest" style="margin-top:10px">${icon('spark', 16)} ${t('voiceTest')}</button><p class="note" id="voice-test-out" role="status" aria-live="polite" style="margin:6px 0 0"></p>
       <div class="toggle" style="display:block;padding:12px 0 0"><span>${t('aiMode')}<br><small class="muted">${t('aiModeD')}</small></span><div class="seg" style="margin-top:8px">${['precise', 'live'].map((v) => `<button data-aimode="${v}" class="${(st.aiMode || 'precise') === v ? 'on' : ''}">${t(v === 'precise' ? 'aiModePrecise' : 'aiModeLive')}</button>`).join('')}</div></div>
     </div>
     <h2>${t('mode')}</h2><div class="list"><div class="toggle"><span><b>${prof.role === 'clinician' ? t('switchToPatient') : t('switchToClin')}</b><br><small class="muted">${t('switchD')}</small></span><button class="btn sm ghost" data-a="role">${t('change')}</button></div>${prof.role === 'clinician' ? `<div class="toggle"><span><b>${esc(tp('flagTitle'))}</b><br><small class="muted">${esc(tp('flagD'))}</small></span><button class="switch ${gaitOn() ? 'on' : ''}" data-flag="gait" role="switch" aria-checked="${gaitOn()}" aria-label="${esc(tp('flagTitle'))}"></button></div>` : ''}</div>
@@ -163,9 +168,11 @@ export function viewProfile(): void {
           applyTheme();
           return viewProfile();
         }
-        const next = k === 'countPartial' ? cur.countPartial === false : !cur[k];
-        if (next && (k === 'sendFrame' || k === 'liveAI') && !store.imageConsent(cur) && !(await askImageConsent()))
-          return viewProfile();
+        const next =
+          k === 'countPartial' ? cur.countPartial === false : k === 'liveAI' ? !store.liveAIOn(cur) : !cur[k];
+        if (next && k === 'sendFrame' && !store.imageConsent(cur) && !(await askImageConsent())) return viewProfile();
+        if (next && k === 'liveAI' && (cur.imageConsent === null || cur.imageConsent === undefined))
+          await askImageConsent(); // refus : coach sur les angles seulement
         store.saveSettings({ [k]: next });
         viewProfile();
       }),
@@ -207,6 +214,52 @@ export function viewProfile(): void {
     store.saveSettings({ voiceRate: store.clampRate(vr.value) });
     if (store.settings().voice !== 'off') speakRich(cueText('good'), { lang: getLang() });
   };
+  const vt = $app.querySelector<HTMLButtonElement>('[data-a="voiceTest"]');
+  if (vt)
+    vt.onclick = async () => {
+      const out = q('#voice-test-out');
+      vt.disabled = true;
+      const lines: string[] = [];
+      const show = (): void => {
+        out.textContent = lines.join(' ');
+      };
+      try {
+        // 1) phrase locale par le MÊME chemin que le coach (speak), sans appel IA
+        const h = await testVoice(t('voiceTestSay'));
+        const h2 = voiceHealth();
+        lines.push(
+          h.ok && h2.ok
+            ? t('voiceTest_ok') + (h2.lang ? ` (${h2.lang})` : '')
+            : t(h2.error === 'lang' ? 'voiceTest_lang' : 'voiceTest_noEngine'),
+        );
+        show();
+        // 2) phrase IA courte si le coach IA est actif (même chemin que speakAI)
+        const st = coachBadgeState();
+        if (!st.status.active) {
+          lines.push(t('voiceTest_noAi'));
+        } else {
+          try {
+            const r = await gemini({
+              sys: `${t('voiceTestPrompt')} ${langLine()}`,
+              parts: [{ text: 'Say it now.' }],
+              maxTokens: 40,
+              timeout: 8000,
+            });
+            if (r) {
+              await testVoice(r, { ai: true });
+              lines.push(t('voiceTest_aiOk'));
+            } else lines.push(t('voiceTest_aiFail'));
+          } catch {
+            lines.push(t('voiceTest_aiFail'));
+          }
+        }
+      } finally {
+        show();
+        vt.disabled = false;
+        const cs = $app.querySelector('#coach-state b');
+        if (cs) cs.textContent = coachBadgeState().text;
+      }
+    };
   const pk = $app.querySelector<HTMLElement>('[data-a="purgeKey"]');
   if (pk)
     pk.onclick = async () => {
