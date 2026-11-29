@@ -654,7 +654,7 @@ export function openCaptureOverlay(o: OverlayOptions): OverlayHandle {
     }
     if (S.moving && !S.dirChecked && ts && S.first && now - S.movingAt > 1000) {
       S.dirChecked = true;
-      const issue = walkingDirectionIssue(view(), S.first, ts);
+      const issue = walkingDirectionIssue(view(), S.first, ts, { aspect });
       if (issue) {
         const msg = t('walkdir_' + issue);
         setCue(msg, 'bad');
