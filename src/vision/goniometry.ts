@@ -78,8 +78,12 @@ export interface RomResult {
   vis: number;
   q?: number;
   draw?: RomDraw | null;
-  /** Segment trop incliné hors du plan de la caméra (ADR 0010) : consigne « Tournez-vous bien de profil ». */
+  /** Mesure peu fiable car hors du plan de la caméra (ADR 0010) : tronc mal orienté OU membre sorti du plan. */
   outOfPlane?: boolean;
+  /** Le TRONC n'est pas orienté comme la vue l'exige (consigne « Fais face » / « Tourne-toi de profil »). */
+  trunkOff?: boolean;
+  /** Le tronc est bien orienté mais le MEMBRE sort du plan de mesure (consigne propre au test). */
+  limbOff?: boolean;
   /** Inclinaison hors plan estimée (°). */
   tiltDeg?: number | null;
   /** Méthode retenue : 2D brut, 3D monde, 2D corrigé ou fusion. */
@@ -206,9 +210,168 @@ export function planeRatio(lm: readonly Landmark[] | null | undefined, w = 1, h 
   return torso > 1e-6 ? len(sub(sL, sR)) / torso : null;
 }
 
+// ---------- Repère anatomique du tronc (worldLandmarks) ----------
+// Goniométrie clinique (Norkin & White, Measurement of Joint Motion, 5e éd., 2016 ; AAOS / Greene & Heckman 1994) :
+//  - abduction d'épaule : branche fixe parallèle à la ligne médiane du sternum (axe du tronc), branche mobile le long
+//    de l'humérus, mouvement mesuré dans le PLAN FRONTAL, 0° = bras le long du corps ;
+//  - flexion d'épaule : branche fixe le long de la ligne médio-axillaire du tronc, mouvement mesuré dans le PLAN SAGITTAL.
+// L'angle 3D « intérieur » tronc–bras (élévation totale) n'est donc PAS la mesure clinique : un bras au repos légèrement
+// en avant du tronc (ou écarté, pour la flexion) le gonfle de 15–30° (cas réel : abduction lue 25–35° bras le long du corps).
+// On projette le bras dans le plan anatomique du tronc ; la composante hors de ce plan sert seulement à la consigne.
+
+/** Seuils de l'orientation du tronc et du membre (abduction / flexion d'épaule). */
+export const PLANE_TH = Object.freeze({
+  /** Tronc tourné de moins de `trunkDeadDeg` par rapport à la vue attendue : l'image EST le plan anatomique (2D exact). */
+  trunkDeadDeg: 12,
+  /** Fondu 2D → projection 3D dans le repère du tronc entre `trunkDeadDeg` et `trunkDeadDeg + trunkBlendDeg`. */
+  trunkBlendDeg: 15,
+  /** Au-delà : le tronc n'est réellement pas de face / de profil (consigne « Fais face » / « Tourne-toi de profil »). */
+  trunkWarnDeg: 30,
+  /** Bras sorti du plan anatomique de plus de `limbWarnDeg` (scaption marquée, flexion écartée)… */
+  limbWarnDeg: 35,
+  /** … alors qu'il est élevé d'au moins `limbMinElevDeg` (au repos, la direction du bras n'a pas de sens clinique). */
+  limbMinElevDeg: 25,
+});
+
+interface TrunkFrame {
+  /** Unitaires : bas (milieu des épaules → milieu des hanches), latéral vers le côté testé, normale (avant, si connue). */
+  down: Pt3;
+  lat: Pt3;
+  n: Pt3;
+}
+const dot3 = (a: Pt3, b: Pt3): number => a.x * b.x + a.y * b.y + a.z * b.z;
+const sub3p = (a: Pt3, b: Pt3): Pt3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+const mid3 = (a: Pt3, b: Pt3): Pt3 => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 });
+const unit3 = (a: Pt3): Pt3 | null => {
+  const n = Math.hypot(a.x, a.y, a.z);
+  return n > 1e-9 ? { x: a.x / n, y: a.y / n, z: a.z / n } : null;
+};
+const fin3 = (p: Pt3 | undefined | null): p is Pt3 =>
+  !!p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z);
+
+/** Repère du tronc dans les worldLandmarks (indépendant du miroir : la normale est orientée vers le nez). */
+function trunkFrame(f: RomFrame, side: Side): TrunkFrame | null {
+  const W = f.world;
+  if (!W) return null;
+  const sA = W[LM.sh[side]],
+    sB = W[LM.sh[other(side)]],
+    hA = W[LM.hip[side]],
+    hB = W[LM.hip[other(side)]];
+  if (!fin3(sA) || !fin3(sB) || !fin3(hA) || !fin3(hB)) return null;
+  const ms = mid3(sA, sB);
+  const down = unit3(sub3p(mid3(hA, hB), ms));
+  const l0 = sub3p(sA, sB);
+  if (!down) return null;
+  const lat = unit3(sub3p(l0, { x: down.x * dot3(l0, down), y: down.y * dot3(l0, down), z: down.z * dot3(l0, down) }));
+  if (!lat) return null;
+  let n: Pt3 = {
+    x: down.y * lat.z - down.z * lat.y,
+    y: down.z * lat.x - down.x * lat.z,
+    z: down.x * lat.y - down.y * lat.x,
+  };
+  const nose = W[LM.nose];
+  if (fin3(nose) && dot3(sub3p(nose, ms), n) < 0) n = { x: -n.x, y: -n.y, z: -n.z };
+  return { down, lat, n };
+}
+
+/** Rotation (°) du tronc autour de son axe par rapport à la vue attendue, d'après l'axe des épaules : 0 = patient
+ *  parfaitement de face (axe des épaules dans le plan de l'image) ou de profil (axe des épaules dans l'axe de la caméra).
+ *  Une inclinaison du tronc en profondeur (téléphone plus haut ou plus bas que la poitrine : 10–15° sur les données
+ *  réelles) ne compte pas : elle ne fait pas sortir le plan frontal / sagittal de l'image. */
+const misalignOf = (tf: TrunkFrame, view: string): number => {
+  const z = clamp(Math.abs(tf.lat.z), 0, 1);
+  return (view === 'side' ? Math.acos(z) : Math.asin(z)) * DEG;
+};
+/** Rotation du tronc par rapport à la vue attendue ('front' / 'side') ; null sans worldLandmarks. */
+export function trunkMisalign(f: RomFrame, view: string): number | null {
+  const tf = trunkFrame(f, 'L');
+  return tf ? misalignOf(tf, view) : null;
+}
+
+/** Bras dans le plan anatomique du tronc : angle (0 = le long du corps, signé), sortie du plan (°), écart du tronc. */
+interface PlanarArm {
+  deg: number;
+  offDeg: number;
+  misalign: number;
+}
+function planarArm(f: RomFrame, side: Side, plane: 'frontal' | 'sagittal'): PlanarArm | null {
+  const tf = trunkFrame(f, side);
+  const W = f.world;
+  if (!tf || !W) return null;
+  const s = W[LM.sh[side]],
+    e = W[LM.el[side]];
+  if (!fin3(s) || !fin3(e)) return null;
+  const a = sub3p(e, s);
+  const n = Math.hypot(a.x, a.y, a.z);
+  if (n < 1e-9) return null;
+  const dn = dot3(a, tf.down);
+  // frontal : composante latérale (vers l'extérieur = abduction) ; sagittal : composante avant (flexion)
+  const inP = plane === 'frontal' ? dot3(a, tf.lat) : dot3(a, tf.n);
+  const outP = plane === 'frontal' ? dot3(a, tf.n) : dot3(a, tf.lat);
+  return {
+    deg: Math.atan2(inP, dn) * DEG,
+    offDeg: Math.asin(clamp(Math.abs(outP) / n, 0, 1)) * DEG,
+    misalign: misalignOf(tf, plane === 'frontal' ? 'front' : 'side'),
+  };
+}
+
+/** Angle d'épaule dans un plan anatomique : 2D exact quand le tronc est bien orienté (l'image est le plan anatomique),
+ *  fondu vers la projection 3D dans le repère du tronc quand il est tourné ; indicateurs tronc / membre hors plan. */
+function planarShoulder(
+  f: RomFrame,
+  side: Side,
+  plane: 'frontal' | 'sagittal',
+  d2: number,
+  vis: number,
+  draw: RomDraw,
+): RomResult {
+  const base: RomResult = { deg: d2, vis, draw };
+  const pa = planarArm(f, side, plane);
+  if (pa) {
+    const th = PLANE_TH;
+    const a = clamp((pa.misalign - th.trunkDeadDeg) / th.trunkBlendDeg, 0, 1);
+    const deg = a === 0 ? d2 : d2 + a * (pa.deg - d2);
+    const trunkOff = pa.misalign > th.trunkWarnDeg;
+    const limbOff = !trunkOff && pa.offDeg > th.limbWarnDeg && Math.abs(deg) >= th.limbMinElevDeg;
+    const q = (trunkOff ? 0.6 : 1) * (limbOff ? 0.7 : 1);
+    return {
+      ...base,
+      deg,
+      q,
+      outOfPlane: trunkOff || limbOff,
+      trunkOff,
+      limbOff,
+      tiltDeg: Math.round(Math.max(pa.misalign, pa.offDeg) * 10) / 10,
+      method: a === 0 ? 'raw' : 'world',
+    };
+  }
+  // sans worldLandmarks : raccourcissement apparent du bras (longueur vraie de la calibration) → bras hors plan
+  const S = depthOf(f);
+  if (S && S.lengths) {
+    const seg = segmentOf(sub(draw.b, draw.c), LM.sh[side], LM.el[side], S);
+    const r = robustAngle([seg], fromUpOf, withOutOfPlane(f.oop));
+    const t = r.tiltDeg;
+    if (t !== null) {
+      const limbOff = t > PLANE_TH.limbWarnDeg && Math.abs(d2) >= PLANE_TH.limbMinElevDeg;
+      return {
+        ...base,
+        q: limbOff ? 0.7 : 1,
+        outOfPlane: limbOff,
+        limbOff,
+        trunkOff: false,
+        tiltDeg: t,
+        method: 'raw',
+      };
+    }
+  }
+  return base;
+}
+
 // ---------- Calculs d'angle ----------
-// Flexion d'épaule (vue de profil) : angle entre le tronc (épaule → hanche) et le bras (épaule → coude) dans le plan sagittal,
-// positif quand le bras part vers l'avant. La référence est le tronc (pas la verticale) : une inclinaison du tronc est compensée.
+// Flexion d'épaule (vue de profil) : angle entre le tronc (épaule → hanche, ligne médio-axillaire) et le bras (épaule → coude)
+// dans le plan SAGITTAL, positif quand le bras part vers l'avant. La référence est le tronc (pas la verticale) : une inclinaison
+// du tronc est compensée. Corps tourné : projection du bras dans le plan sagittal du tronc (pas l'angle 3D d'élévation,
+// qu'un bras écarté sur le côté gonfle).
 function shoulderFlex(f: RomFrame, side: Side): RomResult | null {
   const sh = P(f, LM.sh[side]),
     el = P(f, LM.el[side]),
@@ -218,25 +381,31 @@ function shoulderFlex(f: RomFrame, side: Side): RomResult | null {
   const u = sub(hip, sh),
     v = sub(el, sh);
   const d2 = signedToward(u, v, { x: fc, y: 0 });
-  const base = { deg: d2, vis: minVis(sh, el, hip), draw: { c: sh, a: hip, b: el } };
-  // hors plan : amplitude = angle 3D tronc–bras (élévation), signe (avant / arrière) donné par l'image
-  const r = robustAt(f, sh, LM.sh[side], hip, LM.hip[side], el, LM.el[side]);
-  return r ? { ...base, deg: r.method === 'raw' ? d2 : (d2 < 0 ? -1 : 1) * r.deg, ...oopFields(r) } : base;
+  return planarShoulder(f, side, 'sagittal', d2, minVis(sh, el, hip), { c: sh, a: hip, b: el });
 }
-// Abduction d'épaule (vue de face) : même angle dans le plan frontal, positif quand le bras s'éloigne du corps.
+// Abduction d'épaule (vue de face) : angle entre l'axe du tronc (ligne médiane : milieu des épaules → milieu des hanches,
+// comme la branche fixe du goniomètre parallèle au sternum) et le bras, dans le plan FRONTAL, positif quand le bras
+// s'éloigne du corps. Pas la ligne épaule → hanche du même côté : les hanches étant plus étroites que les épaules, elle
+// penche vers le dedans de 7–10° et gonfle d'autant toute la mesure (repos lu ≈ 20° au lieu de ≈ 5–10°).
 function shoulderAbd(f: RomFrame, side: Side): RomResult | null {
   const sh = P(f, LM.sh[side]),
     el = P(f, LM.el[side]),
     hip = P(f, LM.hip[side]),
-    sh2 = P(f, LM.sh[other(side)]);
+    sh2 = P(f, LM.sh[other(side)]),
+    hip2 = P(f, LM.hip[other(side)]);
   if (!sh || !el || !hip || !sh2) return null;
-  const u = sub(hip, sh),
+  const midAxis =
+    hip2 && hip2.v >= 0.4 && hip.v >= 0.4
+      ? sub({ x: (hip.x + hip2.x) / 2, y: (hip.y + hip2.y) / 2 }, { x: (sh.x + sh2.x) / 2, y: (sh.y + sh2.y) / 2 })
+      : sub(hip, sh);
+  const u = len(midAxis) > 1e-6 ? midAxis : sub(hip, sh),
     v = sub(el, sh),
     out = { x: Math.sign(sh.x - sh2.x) || (side === 'L' ? 1 : -1), y: 0 };
   const d2 = signedToward(u, v, out);
-  const base = { deg: d2, vis: minVis(sh, el, hip, sh2), draw: { c: sh, a: hip, b: el } };
-  const r = robustAt(f, sh, LM.sh[side], hip, LM.hip[side], el, LM.el[side]);
-  return r ? { ...base, deg: r.method === 'raw' ? d2 : (d2 < 0 ? -1 : 1) * r.deg, ...oopFields(r) } : base;
+  // tracé : branche fixe parallèle à l'axe du tronc, issue de l'épaule
+  const k = len(sub(hip, sh)) / Math.max(1e-6, len(u));
+  const a = { x: sh.x + u.x * k, y: sh.y + u.y * k };
+  return planarShoulder(f, side, 'frontal', d2, minVis(sh, el, hip, sh2), { c: sh, a, b: el });
 }
 // Rotation externe d'épaule, coude au corps fléchi à 90° (vue de face). Le mouvement est dans le plan horizontal : de face l'avant-bras
 // pointe vers la caméra (raccourci en 2D). Deux estimations :

@@ -38,6 +38,7 @@ import {
   type StartSample,
   EVERY_OPTIONS,
   HoldDetector,
+  PlaneCue,
   StartGate,
   TEST_IDS,
   Voicer,
@@ -56,6 +57,8 @@ import {
   orientText,
   planEvery,
   planItems,
+  planeCueText,
+  planeIssues,
   romHash,
   sampleOf,
   seriesOf,
@@ -546,6 +549,8 @@ export async function viewRom(
   const guard = new SubjectGuard();
   // longueurs vraies des segments (station debout) : correction des angles hors plan (ADR 0010)
   const segCal = new SegmentCalibrator();
+  // consigne d'orientation pendant l'essai (tronc / membre), avec hystérésis
+  const planeCue = new PlaneCue();
   let lmk: Awaited<ReturnType<typeof loadPose>> | null = null;
   let wake: WakeLockSentinel | null = null;
 
@@ -610,7 +615,13 @@ export async function viewRom(
   }
 
   // ----- affichage -----
+  // dernière consigne « ordinaire » : rétablie quand la consigne d'orientation s'efface
+  let cueBase: { txt: string; kind: string } = { txt: '', kind: '' };
   const showCue = (txt: string | null | undefined, kind = ''): void => {
+    cueBase = { txt: txt || '', kind };
+    paintCue(txt, kind);
+  };
+  const paintCue = (txt: string | null | undefined, kind = ''): void => {
     const c = $('.cue');
     c.hidden = !txt;
     const s = c.querySelector('span');
@@ -1278,6 +1289,7 @@ export async function viewRom(
     S.det = new HoldDetector({ dir: T.dir ?? 1, minTravel: T.minTravel ?? 15, tol: 3, holdMs: 1500 });
     S.mon = new MoveMonitor(brief, T.minTravel ?? 15);
     S.mvBusy = false;
+    planeCue.reset();
     $('.counter').hidden = false;
     $('[data-r="finish"]').hidden = !S.trials.length;
     $('[data-r="manual"]').hidden = true;
@@ -1298,7 +1310,11 @@ export async function viewRom(
       maxConf: T.maxConf ?? 1,
       q: res.q,
     });
-    S.trials.push({ deg: r1(res.deg), conf, sd: r1(res.sd), peak: r1(res.peak) });
+    const trial = { deg: r1(res.deg), conf, sd: r1(res.sd), peak: r1(res.peak) };
+    // plateau plus haut au cours du même essai (sans retour au repos) : il remplace la valeur de cet essai
+    const upgrade = !!res.upgrade && S.trials.length > 0;
+    if (upgrade) S.trials[S.trials.length - 1] = trial;
+    else S.trials.push(trial);
     try {
       if (store.settings().vibrate !== false) navigator.vibrate(conf >= CONF_MIN ? 40 : [30, 50, 30]);
     } catch {
@@ -1311,7 +1327,9 @@ export async function viewRom(
     const spoken =
       (conf >= CONF_MIN ? t('rom_cuNote', { v: spokenVal(res.deg, T) }) : t('rom_lowTrial')) +
       (more ? ' ' + t('rom_cuNext', { n: n + 1, m: TRIALS }) : '');
-    queue.localMarked('res' + n, spoken, performance.now(), { interrupt: true });
+    queue.localMarked('res' + n + (upgrade ? '-' + Math.round(res.deg) : ''), spoken, performance.now(), {
+      interrupt: true,
+    });
     setTimeout(
       () =>
         showCue(
@@ -1379,11 +1397,16 @@ export async function viewRom(
     if (lm && !gd.jumped) segCal.add(lm, V.fw, V.fh);
     if (S.stage !== 'measure' || gd.jumped || !S.det) return;
     const { r, ratio } = measureFrame(T, sd, lm, V.fw, V.fh, world, segCal, hand);
-    // segment trop incliné hors du plan de la caméra : consigne (la confiance de la mesure est déjà réduite)
-    if (r?.outOfPlane) {
-      const k = T.view === 'side' ? 'pl_turnSide' : 'turnFront';
-      showCue(t(k), 'bad');
-      queue.local('oop', t(k), now, { interrupt: false });
+    // orientation : « Fais face… » seulement si le TRONC est mal orienté ; membre sorti du plan → consigne du test.
+    // Hystérésis (≈ 0,5 s pour apparaître comme pour s'effacer) ; la confiance de la mesure est déjà réduite.
+    const pk = planeCue.shown;
+    const nk = planeCue.push(now, planeIssues(T, r, ratio));
+    if (nk !== pk) {
+      if (nk) {
+        const txt = planeCueText(T, nk);
+        paintCue(txt, 'bad');
+        queue.local('oop-' + nk, txt, now, { interrupt: false });
+      } else paintCue(cueBase.txt, cueBase.kind);
     }
     if (!r || !lm) {
       S.det.push({ t: now, deg: NaN, vis: 0 });

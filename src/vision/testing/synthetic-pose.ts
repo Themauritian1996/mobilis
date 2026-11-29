@@ -52,6 +52,10 @@ export interface SynthPose {
   /** Bruit gaussien des repères normalisés (fraction de l'image). */
   imageNoise?: number;
   seed?: number;
+  /** Image PHYSIQUE (caméra réelle, non miroir) : par défaut le rendu historique est une image miroir (le repère du
+   *  corps est projeté par une réflexion : de face, la gauche du patient apparaît à gauche de l'image). Les angles
+   *  intérieurs n'en dépendent pas ; les calculs qui utilisent l'orientation 3D (avant / arrière) si. */
+  physical?: boolean;
 }
 
 export interface SynthCamera {
@@ -206,8 +210,10 @@ export function renderPose(
   const nWxy = p.worldNoiseXY ?? 0,
     nWz = p.worldNoiseZ ?? 0,
     nI = p.imageNoise ?? 0;
-  const landmarks = loc.map((q) => {
-    const X = q.x + T.x,
+  const mx = p.physical ? -1 : 1; // image physique : réflexion x ↦ −x (annule celle du repère du corps)
+  const landmarks = loc.map((q0) => {
+    const q = { ...q0, x: mx * q0.x };
+    const X = q.x + mx * T.x,
       Y = q.y + T.y,
       Z = q.z + T.z;
     const u = (cam.f * X) / Z + cam.w / 2,
@@ -221,7 +227,7 @@ export function renderPose(
     };
   });
   const world = loc.map((q) => ({
-    x: q.x - hipMid.x + nWxy * gauss(),
+    x: mx * (q.x - hipMid.x) + nWxy * gauss(),
     y: q.y - hipMid.y + nWxy * gauss(),
     z: q.z - hipMid.z + nWz * gauss(),
   }));

@@ -38,11 +38,14 @@ import { EXERCISES, UNILATERAL } from '../../src/domains/rehab/data/exercises.ts
 import { doseFor } from '../../src/domains/rehab/program.ts';
 import {
   HoldDetector,
+  PlaneCue,
   StartGate,
   checkStart,
   confidence,
   measureFrame,
   orientation,
+  planeCueText,
+  planeIssues,
   sampleOf,
   startCue,
   testInfo,
@@ -400,6 +403,7 @@ function replayRom(id: string): void {
   let oopFrames = 0;
   let lost = 0;
   let firstOopT: number | null = null;
+  const planeCue = new PlaneCue();
   let cueShownSince: number | null = null;
   const cueIntervals: [number, number][] = [];
   const stat = { ratioMin: Infinity, ratioMax: -Infinity, turnFrontFrames: 0, startFrames: 0 };
@@ -455,17 +459,23 @@ function replayRom(id: string): void {
     if (lm && !gd.jumped) segCal.add(lm, FW, FH);
     if (gd.jumped) continue;
     const { r, ratio } = measureFrame(T, sd, lm, FW, FH, world, segCal, null);
+    // rom.ts : consigne d'orientation avec hystérésis (PlaneCue) : tronc → « Fais face… », membre → consigne du test
     if (r?.outOfPlane) {
-      // rom.ts : showCue(t(k), 'bad') à chaque image hors plan ; ce message n'est EFFACÉ par aucune image conforme
-      // (seulement par le résultat d'un essai, le début d'un essai ou la fin) : il reste donc affiché.
       oopFrames++;
       firstOopT ??= now;
-      if (cueShownSince === null) {
-        cueShownSince = now;
+    }
+    {
+      const pk = planeCue.shown;
+      const nk = planeCue.push(now, planeIssues(T, r, ratio));
+      if (nk !== pk) {
+        if (pk !== null && cueShownSince !== null) cueIntervals.push([cueShownSince, now]);
+        cueShownSince = nk ? now : null;
         out(
           now,
           'CUE',
-          `${T.view === 'side' ? 'pl_turnSide' : 'turnFront'} AFFICHÉ : inclinaison ${n1(r.tiltDeg, 0)}° > seuil 25°, ratio épaules/tronc ${n1(ratio, 2)}, angle ${n1(r.deg)}° (${r.method})`,
+          nk
+            ? `« ${planeCueText(T, nk)} » AFFICHÉ (${nk}) : inclinaison ${n1(r?.tiltDeg, 0)}°, tronc ${r?.trunkOff ? 'hors' : 'ok'}, membre ${r?.limbOff ? 'hors' : 'ok'}, ratio ${n1(ratio, 2)}, angle ${n1(r?.deg)}°`
+            : `consigne d'orientation effacée`,
         );
       }
     }
@@ -478,11 +488,10 @@ function replayRom(id: string): void {
     measured++;
     const st = det.push({ t: now, deg: r.deg, vis: r.vis, ratio, q: r.q ?? 1 });
     if (st.state === 'rest' || st.state === 'lost' || st.state === 'moving') restDegs.push(r.deg);
-    const turnKey = T.view === 'side' ? 'pl_turnSide' : 'turnFront';
     sample(
       now,
       `${st.state}|${r.outOfPlane ? 'O' : ''}`,
-      `MESURE angle ${n1(r.deg)}° (${r.method ?? '?'}) vis ${n1(r.vis, 2)} q ${n1(r.q ?? 1, 2)} ratio ${n1(ratio, 2)} ${r.outOfPlane ? `HORS-PLAN→« ${turnKey} » inclin ${n1(r.tiltDeg, 0)}° ` : ''}détecteur ${st.state} ${n1(st.progress, 2)} départ ${n1(det.start)}`,
+      `MESURE angle ${n1(r.deg)}° (${r.method ?? '?'}) vis ${n1(r.vis, 2)} q ${n1(r.q ?? 1, 2)} ratio ${n1(ratio, 2)} ${r.outOfPlane ? `HORS-PLAN (${r.trunkOff ? 'tronc' : 'membre'}) inclin ${n1(r.tiltDeg, 0)}° ` : ''}détecteur ${st.state} ${n1(st.progress, 2)} départ ${n1(det.start)}`,
     );
     if (st.state === 'fired' && st.result) {
       const res = st.result;
@@ -494,16 +503,13 @@ function replayRom(id: string): void {
         maxConf: T.maxConf ?? 1,
         q: res.q,
       });
-      trials.push({ deg: res.deg, conf, sd: res.sd, peak: res.peak });
-      if (cueShownSince !== null) {
-        cueIntervals.push([cueShownSince, now]);
-        out(now, 'CUE', 'message d’orientation effacé (résultat d’essai)');
-        cueShownSince = null;
-      }
+      const row = { deg: res.deg, conf, sd: res.sd, peak: res.peak };
+      if (res.upgrade && trials.length) trials[trials.length - 1] = row;
+      else trials.push(row);
       out(
         now,
         'ESSAI',
-        `#${trials.length} ${n1(res.deg)}° (pic ${n1(res.peak)}°, écart-type ${n1(res.sd)}, confiance ${conf}, ratio ${n1(res.ratio, 2)}, q ${n1(res.q, 2)})`,
+        `#${trials.length}${res.upgrade ? ' (plateau plus haut, même essai : remplace)' : ''} ${n1(res.deg)}° (pic ${n1(res.peak)}°, écart-type ${n1(res.sd)}, confiance ${conf}, ratio ${n1(res.ratio, 2)}, q ${n1(res.q, 2)})`,
       );
     }
   }
@@ -513,7 +519,11 @@ function replayRom(id: string): void {
     `étape start : ${stat.startFrames} images ; issues par priorité ${JSON.stringify(issuesCount)} ; ratio épaules/tronc min ${n1(stat.ratioMin, 2)} max ${n1(stat.ratioMax, 2)} (turnFront si < 0,35 de face)`,
   );
   lines.push(
-    `mesure : ${measured} images mesurées, ${lost} perdues ; hors-plan (« ${T.view === 'side' ? 'pl_turnSide' : 'turnFront'} ») sur ${oopFrames} images${firstOopT !== null ? ', première à ' + fmtT(firstOopT) : ''}`,
+    `mesure : ${measured} images mesurées, ${lost} perdues ; mesure hors plan sur ${oopFrames} images${firstOopT !== null ? ', première à ' + fmtT(firstOopT) : ''}`,
+  );
+  if (cueShownSince !== null) cueIntervals.push([cueShownSince, frames.at(-1)?.t ?? cueShownSince]);
+  lines.push(
+    `consigne d'orientation affichée : ${cueIntervals.length ? cueIntervals.map(([a, b]) => `${fmtT(a).trim()}→${fmtT(b).trim()}`).join(', ') : 'jamais'}`,
   );
   if (restDegs.length) {
     const s = [...restDegs].sort((a, b) => a - b);

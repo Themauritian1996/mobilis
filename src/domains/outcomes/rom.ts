@@ -297,6 +297,8 @@ export interface HoldResult {
   t0: number;
   t1: number;
   peak: number;
+  /** Plateau plus loin que le précédent AU COURS DU MÊME ESSAI (sans retour au repos) : remplace le dernier résultat. */
+  upgrade?: boolean;
 }
 export interface HoldStep {
   state: 'lost' | 'rest' | 'moving' | 'holding' | 'fired';
@@ -315,9 +317,15 @@ export interface HoldOptions {
 }
 
 /** Détecteur de maintien. On alimente avec { t (ms), deg, vis, ratio?, q? } ; il rend { state, progress, deg, result? }.
- *  Un maintien = valeur stable à ± tol (3°) pendant ≥ holdMs (1,5 s), au moins minTravel degrés plus loin que la position de départ
- *  et près du maximum atteint (un dépassement bref ne compte pas). Résultat = médiane de la fenêtre stable.
- *  Après un résultat, le détecteur attend que le patient revienne (≥ rearm) avant d'en chercher un autre.
+ *  Un maintien = plateau pendant ≥ holdMs (1,5 s), au moins minTravel degrés plus loin que la position de départ et près du
+ *  maximum atteint (un dépassement bref ne compte pas). Plateau ROBUSTE (cas réel : un essai jamais validé, le maintien
+ *  étant coupé à chaque légère montée de l'angle) :
+ *   - bande de ± 2·tol (6°) autour de la médiane des dernières valeurs : une montée lente (≲ 4°/s) reste un maintien ;
+ *   - quelques valeurs aberrantes isolées (≤ 20 %, jamais 3 de suite) ne coupent pas la fenêtre ;
+ *   - valeur = médiane de la moitié la plus récente de la fenêtre (le « maximum stable » d'une montée lente).
+ *  Après un résultat, si le patient va encore plus loin SANS revenir au repos puis tient de nouveau, le nouveau plateau
+ *  remplace le précédent (`upgrade`) : un essai = un aller depuis le repos, sa valeur = son maximum stable. Le détecteur se
+ *  réarme pour un nouvel essai quand le patient revient vers le départ.
  *  dir = +1 : on cherche le maximum ; −1 : le minimum (déficits d'extension, distance doigts–sol). */
 export class HoldDetector {
   tol: number;
@@ -368,6 +376,26 @@ export class HoldDetector {
     this.buf = [];
     this.ext = null;
   }
+  /** Début (indice dans buf) de la fenêtre stable autour de `ref`, tolérant quelques valeurs aberrantes isolées. */
+  private windowStart(ref: number, val: (x: HoldEntry | undefined) => number): number {
+    const band = 2 * this.tol;
+    let start = this.buf.length - 1;
+    let bad = 0;
+    let run = 0;
+    for (let i = this.buf.length - 1; i >= 0; i--) {
+      if (Math.abs(val(this.buf[i]) - ref) > band) {
+        bad++;
+        run++;
+        if (run >= 3) break;
+      } else {
+        run = 0;
+        start = i;
+      }
+      const n = this.buf.length - i;
+      if (n >= 5 && bad > 0.2 * n) break;
+    }
+    return Math.max(0, start);
+  }
   push(s: HoldSample): HoldStep {
     const { t: now, deg, vis = 1 } = s;
     if (!Number.isFinite(deg) || vis < this.minVis) {
@@ -386,22 +414,23 @@ export class HoldDetector {
     this.lastDeg = sm;
     const val = (x: HoldEntry | undefined): number => (x ? (x.sm ?? x.deg) : NaN);
     if (this.start === null && n >= 5) this.start = median(this.buf.slice(0, 5).map(val));
+    const upMin = Math.max(5, 2 * this.tol);
     if (!this.armed) {
       const hold = this.hold ?? 0;
       const dist = Math.max(8, 0.5 * Math.abs(hold - (this.start ?? hold)));
-      if (Math.abs(sm - hold) >= dist) {
+      const beyond = this.dir * (sm - hold);
+      if (-beyond >= dist) {
+        // retour vers le départ : nouvel essai
         this.armed = true;
         this.buf = this.buf.slice(-1);
         this.ext = null;
-      } else return { state: 'rest', progress: 0, deg: sm };
+      } else if (beyond < upMin) return { state: 'rest', progress: 0, deg: sm };
+      // sinon : le patient va plus loin sans revenir au repos → plateau plus loin cherché (même essai)
     }
     const ext = this.ext === null ? sm : this.dir > 0 ? Math.max(this.ext, sm) : Math.min(this.ext, sm);
     this.ext = ext;
-    // fenêtre stable : suffixe dont les valeurs lissées restent à ± tol de la médiane des dernières valeurs
     const ref = median(this.buf.slice(-5).map(val));
-    let i = this.buf.length - 1;
-    while (i > 0 && Math.abs(val(this.buf[i - 1]) - ref) <= this.tol) i--;
-    const win = this.buf.slice(i);
+    const win = this.buf.slice(this.windowStart(ref, val));
     const w0 = win[0];
     const wl = win[win.length - 1];
     if (!w0 || !wl) return { state: 'moving', progress: 0, deg: sm };
@@ -410,16 +439,21 @@ export class HoldDetector {
     if (this.start === null) return { state: 'moving', progress: 0, deg: sm };
     const away = this.dir * (ref - this.start);
     const nearMax = this.dir * (ext - ref) <= Math.max(2 * this.tol, 0.15 * Math.abs(ext - this.start));
-    const holding = away >= this.minTravel * 0.6 && nearMax;
-    if (dur >= this.holdMs && win.length >= this.minN && away >= this.minTravel && nearMax) {
-      const degs = win.map((x) => x.deg);
+    const further = this.armed || this.dir * (ref - (this.hold ?? ref)) >= upMin;
+    const holding = away >= this.minTravel * 0.6 && nearMax && further;
+    if (dur >= this.holdMs && win.length >= this.minN && away >= this.minTravel && nearMax && further) {
+      // « maximum stable » : moitié la plus récente de la fenêtre (une montée lente n'est pas sous-estimée)
+      const tail = win.slice(Math.floor(win.length / 2));
+      const degs = tail.map((x) => x.deg);
+      const sms = tail.map(val); // dispersion sur les valeurs lissées (médiane de 3) : le tremblement image par image ne compte pas
       const pick = (k: 'ratio' | 'q'): number[] =>
         win.map((x) => x[k]).filter((v): v is number => v !== null && v !== undefined && Number.isFinite(v));
       const ratios = pick('ratio');
       const qs = pick('q');
+      const upgrade = !this.armed && this.results.length > 0;
       const result: HoldResult = {
         deg: median(degs),
-        sd: sdOf(degs),
+        sd: sdOf(sms),
         n: win.length,
         vis: mean(win.map((x) => x.vis)),
         ratio: ratios.length ? mean(ratios) : null,
@@ -427,11 +461,14 @@ export class HoldDetector {
         t0: w0.t,
         t1: wl.t,
         peak: ext,
+        ...(upgrade ? { upgrade: true } : {}),
       };
-      this.results.push(result);
+      if (upgrade) this.results[this.results.length - 1] = result;
+      else this.results.push(result);
       this.armed = false;
       this.hold = result.deg;
       this.buf = [];
+      this.ext = null;
       return { state: 'fired', progress: 1, deg: sm, result };
     }
     return { state: holding && progress > 0.05 ? 'holding' : 'moving', progress: holding ? progress : 0, deg: sm };
@@ -872,10 +909,86 @@ export interface MeasuredFrame {
     q?: number;
     draw?: { c: XY; a: XY; b: XY } | null;
     outOfPlane?: boolean;
+    trunkOff?: boolean;
+    limbOff?: boolean;
     tiltDeg?: number | null;
     method?: string;
   } | null;
   ratio: number | null;
+}
+
+// ---------- Consigne d'orientation pendant l'essai ----------
+/** Consigne d'orientation : 'trunk' = le tronc n'est pas orienté comme la vue l'exige ; 'limb' = le membre sort du plan. */
+export type PlaneCueKey = 'trunk' | 'limb';
+
+/** Conditions d'une image : tronc mal orienté (worldLandmarks, ou rapport épaules / tronc hors des seuils de départ) et
+ *  membre hors du plan de mesure. Le rapport 2D ne sert que s'il n'y a pas d'estimation 3D de l'orientation du tronc. */
+export function planeIssues(
+  T: { readonly view?: string },
+  r: MeasuredFrame['r'],
+  ratio: number | null,
+): { trunk: boolean; limb: boolean } {
+  let trunk = !!r?.trunkOff;
+  if (r && r.trunkOff === undefined && ratio !== null && Number.isFinite(ratio))
+    trunk = T.view === 'side' ? ratio > START_TH.SIDE_MAX : ratio < START_TH.FRONT_MIN;
+  const limb = !trunk && !!(r?.limbOff ?? r?.outOfPlane);
+  return { trunk, limb };
+}
+
+/** Texte de la consigne : tronc → « Fais face à la caméra » (vue de face) / « Tourne-toi de côté… » (profil) ;
+ *  membre → consigne propre au test (« Lève le bras sur le côté, dans le plan du corps »…). */
+export function planeCueText(T: { readonly id?: string; readonly view?: string }, key: PlaneCueKey): string {
+  if (key === 'trunk') return t(T.view === 'side' ? 'pl_turnSide' : 'turnFront');
+  if (T.id === 'sh_abd') return t('rom_cuLimbAbd');
+  if (T.id === 'sh_flex') return t('rom_cuLimbFlex');
+  return t('rom_cuLimbPlane');
+}
+
+/** Hystérésis de la consigne d'orientation : affichée après `onMs` de condition vraie, effacée après `offMs` de condition
+ *  fausse ; une seule consigne à la fois, le tronc avant le membre. push(now, { trunk, limb }) → clé affichée ou null. */
+export class PlaneCue {
+  onMs: number;
+  offMs: number;
+  shown: PlaneCueKey | null = null;
+  private since: Record<PlaneCueKey, number | null> = { trunk: null, limb: null };
+  private falseSince: number | null = null;
+  constructor({ onMs = 500, offMs = 500 }: { onMs?: number; offMs?: number } = {}) {
+    this.onMs = onMs;
+    this.offMs = offMs;
+  }
+  reset(): void {
+    this.shown = null;
+    this.since = { trunk: null, limb: null };
+    this.falseSince = null;
+  }
+  push(now: number, c: { trunk: boolean; limb: boolean }): PlaneCueKey | null {
+    for (const k of ['trunk', 'limb'] as const) {
+      if (c[k]) this.since[k] ??= now;
+      else this.since[k] = null;
+    }
+    const ready = (k: PlaneCueKey): boolean => {
+      const s = this.since[k];
+      return s !== null && now - s >= this.onMs;
+    };
+    // priorité au tronc ; le membre ne remplace pas une consigne de tronc encore affichée
+    const want: PlaneCueKey | null = ready('trunk') ? 'trunk' : ready('limb') ? 'limb' : null;
+    if (want && (this.shown === null || want === 'trunk' || this.shown === want)) {
+      this.shown = want;
+      this.falseSince = null;
+      return this.shown;
+    }
+    if (this.shown !== null) {
+      if (c[this.shown]) this.falseSince = null;
+      else {
+        this.falseSince ??= now;
+        if (now - this.falseSince >= this.offMs) {
+          this.shown = want; // l'autre consigne, si elle est prête, prend la place
+          this.falseSince = null;
+        }
+      }
+    }
+    return this.shown;
+  }
 }
 export function measureFrame(
   T: { readonly id?: string },

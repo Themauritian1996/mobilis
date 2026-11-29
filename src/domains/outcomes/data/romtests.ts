@@ -1,7 +1,17 @@
 // Catalogue des tests d'amplitude (textes, valeurs normales, consignes, schémas). Le calcul des angles est dans
 // src/vision/goniometry.ts. Valeurs de référence : AAOS (Greene & Heckman, The Clinical Measurement of Joint Motion, 1994) et
 // Guides de l'AMA (5e éd.) ; indicatives (âge, sexe, morphologie).
-import { CALC, LM, cerv, wrist, type RomCalc, type RomFrame, type RomResult } from '../../../vision/goniometry.ts';
+import {
+  CALC,
+  LM,
+  PLANE_TH,
+  cerv,
+  trunkMisalign,
+  wrist,
+  type RomCalc,
+  type RomFrame,
+  type RomResult,
+} from '../../../vision/goniometry.ts';
 import type { Bilingual, RomStart, RomSuggestion, RomTest } from './types.ts';
 
 const S = (fr: string, en: string): Bilingual => ({ fr, en });
@@ -19,7 +29,7 @@ const TESTS_BASE = {
     dir: 1,
     unit: '°',
     joints: ['sh', 'el', 'hip'],
-    minTravel: 25,
+    minTravel: 20, // course minimale : une épaule très enraidie (≈ 30–40° d’amplitude, repos ≈ 0–10°) doit pouvoir être validée
     maxConf: 1,
     calc: CALC.shoulderFlex,
     normal: { ref: 180, lo: 160, hi: 180, src: 'AAOS 0–180°, AMA 180°' },
@@ -53,7 +63,7 @@ const TESTS_BASE = {
     unit: '°',
     joints: ['sh', 'el', 'hip'],
     both: ['sh'],
-    minTravel: 25,
+    minTravel: 20, // idem flexion (repos lu ≈ 5–10° avec la ligne médiane du tronc)
     maxConf: 1,
     calc: CALC.shoulderAbd,
     normal: { ref: 180, lo: 160, hi: 180, src: 'AAOS 0–180°, AMA 180°' },
@@ -701,7 +711,13 @@ export function measure(testId: string, f: RomFrame, side?: string | null): RomR
   const T = TESTS[testId];
   if (!T) return null;
   const r = T.calc(f, (side || 'L') as 'L' | 'R');
-  return r && Number.isFinite(r.deg) ? r : null;
+  if (!r || !Number.isFinite(r.deg)) return null;
+  if (r.trunkOff !== undefined || !r.outOfPlane) return r;
+  // calcul « hors plan » générique (coude, genou, hanche, cheville) : distinguer le tronc mal orienté (consigne
+  // d'orientation) du segment seul sorti du plan (consigne de mouvement)
+  const m = trunkMisalign(f, T.view);
+  const trunkOff = m !== null && m > PLANE_TH.trunkWarnDeg;
+  return { ...r, trunkOff, limbOff: !trunkOff };
 }
 /** Ensembles suggérés au clinicien d'après la pathologie / la région. Chaque entrée : [test, côtés]. */
 export const SUGGESTED = {
