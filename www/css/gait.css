@@ -146,3 +146,4 @@
 .gc-delta[data-all="0"] tr.nsig { display: none; }
 .gc-showall { margin-top: var(--s3); min-height: 44px; }
 .gc-delta th small { font-weight: 400; }
+.gc-ab a { display: inline-flex; align-items: center; min-height: 44px; }

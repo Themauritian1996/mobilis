@@ -53,3 +53,7 @@
 .rs .rs-legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
 .rs textarea.input { min-height: 96px; resize: vertical; }
 .rs .rs-table td.small { min-width: 8.5em; }
+
+/* Cibles tactiles >= 44 px (audit v2 #21) */
+.rs .rs-x { min-width: 44px; min-height: 44px; }
+.rs summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }

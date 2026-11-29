@@ -81,7 +81,7 @@ export const ELBOW_TARGET = Object.freeze({
 export const CAMERA_ELBOW_ERROR = Object.freeze({
   deg: 5,
   source:
-    'Ordre de grandeur de la mesure d’amplitude par caméra de Mobilis (± 5° au coude) ; exactitude en posture statique non vérifiée (to_verify).',
+    'Ordre de grandeur de la mesure d’amplitude par caméra de Mobilis (± 5° au coude) ; exactitude en posture statique non vérifiée (à vérifier).',
 });
 
 export const CAMERA_LIMITS: readonly string[] = DATA.cameraVerification.limits;
@@ -251,7 +251,7 @@ export function deviceGuide(kind: DeviceKind): DeviceGuide {
     refs: d.refs,
     elbowCheck: rules.some((r) => r.cameraCheck === true),
     formulaNotice: d.formulaFromHeight
-      ? 'Des formules par la taille existent dans la littérature mais ne sont pas validées (to_verify) : Mobilis ne les utilise pas. Régler sur le patient debout, chaussé, puis vérifier l’angle du coude.'
+      ? 'Des formules par la taille existent dans la littérature mais ne sont pas validées (à vérifier) : Mobilis ne les utilise pas. Régler sur le patient debout, chaussé, puis vérifier l’angle du coude.'
       : null,
   };
 }

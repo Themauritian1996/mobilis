@@ -108,6 +108,12 @@ const dateFr = (iso: string): string => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(lang() === 'fr' ? 'fr-CA' : 'en-CA');
 };
+/** Libellé lisible d'une métrique d'objectif (jamais l'identifiant interne). */
+const gm = (id: string): string => {
+  const k = `gm_${id}`;
+  const v = t(k);
+  return v === k ? id.replace(/_/g, ' ') : v;
+};
 const sideName = (s: Side | undefined): string => (s ? t(s === 'L' ? 'side_L' : 'side_R') : '');
 const exName = (id: string | undefined, fallback: string): string => {
   const e = id ? EX[id] : undefined;
@@ -181,7 +187,7 @@ function goalRow(g: TreatmentGoal, checked: boolean | null): string {
       : `<input type="checkbox" data-sg="${esc(g.id)}" ${checked ? 'checked' : ''} aria-label="${esc(g.label)}">`;
   const finding = g.fromFindingId ? CAT.findings[g.fromFindingId]?.name_fr : undefined;
   return `<li class="tx-sug"><label class="tx-check">${check}<span class="tx-sug-body"><b>${esc(g.label)}</b>
-    <span class="tx-chips">${chip(`${g.metricId} ${g.comparator} ${num(g.target)} ${g.unit}`, 'mono')}
+    <span class="tx-chips">${chip(`${gm(g.metricId)} ${g.comparator} ${num(g.target)} ${g.unit}`, 'mono')}
     ${finding ? chip(`${t('defect')} : ${finding}`) : ''}
     ${g.determinantId ? chip(`${t('determinant')} : ${CAT.determinantNames[g.determinantId]}`) : ''}
     ${g.thresholdType === 'proposed_heuristic' || g.thresholdType === 'to_verify' ? chip(t('unvalidatedThreshold'), 'soft') : ''}</span>
@@ -287,7 +293,7 @@ function goalsCard(plan: TreatmentPlan): string {
     .join('');
   const add = editable
     ? `<details class="tx-add"><summary>${icon('plus', 16)} ${t('addGoal')}</summary><div class="tx-fields">
-      <label><span>${t('metric')}</span><select class="input" id="tx-g-metric">${METRICS.map((m) => `<option value="${m.id}">${esc(m.label)} (${m.unit})</option>`).join('')}</select></label>
+      <label><span>${t('metric')}</span><select class="input" id="tx-g-metric">${METRICS.map((m) => `<option value="${m.id}">${esc(gm(m.id))} (${m.unit})</option>`).join('')}</select></label>
       <label><span>${t('side')}</span><select class="input" id="tx-g-side"><option value="">${t('sideNone')}</option><option value="L">${t('side_L')}</option><option value="R">${t('side_R')}</option></select></label>
       <label><span>${t('comparator')}</span><select class="input" id="tx-g-cmp"><option value=">=">≥</option><option value="<=">≤</option><option value="=">=</option></select></label>
       <label><span>${t('target')}</span><input class="input" id="tx-g-target" type="number" step="any" inputmode="decimal"></label>

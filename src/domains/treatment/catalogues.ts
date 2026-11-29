@@ -64,7 +64,11 @@ export function defaultExerciseCatalogue(): ExerciseCatalogue {
 /** Références (id → texte court « Auteurs, année ») pour l'affichage. */
 export function referenceLabel(id: string): string {
   const r = REFERENCES.find((x) => x.id === id);
-  if (!r) return id;
+  if (!r) {
+    // Référence absente du catalogue : « Yi (1996) » plutôt que l'identifiant brut (statut « à vérifier » affiché à côté).
+    const m = /^([a-z]+?)(\d{4})$/.exec(id);
+    return m ? `${m[1]!.charAt(0).toUpperCase()}${m[1]!.slice(1)} (${m[2]})` : id;
+  }
   return `${r.authors}${r.year ? ` (${r.year})` : ''}`;
 }
 
