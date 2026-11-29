@@ -5,7 +5,14 @@
  * absente / données insuffisantes). Le contenu clinique du catalogue (causes, pistes) est en français.
  * Suggestions fondées sur la littérature — à valider par l'équipe (prothésiste, physiatre).
  */
-import { DETERMINANTS, type CriterionResult, type FindingStatus } from '../gait/index.ts';
+import {
+  DETERMINANTS,
+  type CriterionResult,
+  type DifferentialLean,
+  type DifferentialResult,
+  type FindingResult,
+  type FindingStatus,
+} from '../gait/index.ts';
 import { stateOf, isRetained, type DeviationState } from './compare.ts';
 import { PROSTHETIC_CATALOG, type ProstheticAssessment } from './deviations.ts';
 
@@ -32,6 +39,8 @@ export interface CauseGroup {
 export type ConfidenceLevel = 'high' | 'moderate' | 'low' | 'none';
 
 export interface MeasuredLine {
+  /** Identifiant du critère (clé de traduction `crit_<id>`). */
+  readonly id: string;
   readonly text: string;
   /** Valeur formatée avec unité, ou `null` si non mesurée. */
   readonly value: string | null;
@@ -51,6 +60,8 @@ export interface DeviationReport {
   readonly score: number;
   readonly confidence: ConfidenceLevel;
   readonly estimate: boolean;
+  /** `true` : statut « doute » faute du signe d'accompagnement exigé (incertain, jamais retenu). */
+  readonly uncertain: boolean;
   readonly measured: readonly MeasuredLine[];
   /** Texte « à observer cliniquement » quand la déviation n'est pas mesurable de façon fiable en 2D. */
   readonly observeNote: string | null;
@@ -66,11 +77,36 @@ export interface DeviationReport {
   readonly unvalidatedThresholds: boolean;
 }
 
+/** Un diagnostic différentiel affiché : signes pour / contre mesurés, causes à vérifier, références. */
+export interface DifferentialOptionReport {
+  readonly id: string;
+  readonly rank: number;
+  readonly kind: 'compensation' | 'primary';
+  readonly name: string;
+  readonly lean: DifferentialLean;
+  readonly supports: readonly MeasuredLine[];
+  readonly against: readonly MeasuredLine[];
+  readonly causes: readonly { readonly id: string; readonly text: string }[];
+  readonly refs: readonly string[];
+  readonly unvalidated: boolean;
+}
+
+/** Défaut du côté sain à lire avec ses diagnostics différentiels (ex. pied tombant vs vaulting compensatoire). */
+export interface DifferentialFindingReport {
+  readonly findingId: string;
+  readonly name: string;
+  readonly side: 'left' | 'right';
+  readonly status: FindingStatus;
+  readonly options: readonly DifferentialOptionReport[];
+}
+
 export interface ProstheticReport {
   readonly level: string;
   readonly catalogLevel: ProstheticAssessment['catalogLevel'];
   readonly side: string;
   readonly entries: readonly DeviationReport[];
+  /** Défauts du côté sain portant des diagnostics différentiels (liste vide si aucun). */
+  readonly differentials: readonly DifferentialFindingReport[];
   readonly counts: Readonly<Record<DeviationState, number>>;
   readonly disclaimer: string;
   /** Références distinctes citées, dans l'ordre de première apparition parmi les déviations retenues puis les autres. */
@@ -94,6 +130,7 @@ export function formatValue(value: number | null, unit: string, lang: Lang = 'fr
 
 export function measuredLine(c: CriterionResult, lang: Lang = 'fr'): MeasuredLine {
   return {
+    id: c.id,
     text: c.text,
     value: formatValue(c.value, c.unit, lang),
     threshold: formatValue(c.anomalyThreshold, c.unit, lang),
@@ -105,12 +142,19 @@ export function measuredLine(c: CriterionResult, lang: Lang = 'fr'): MeasuredLin
 
 /** Niveau de confiance affichable. Une déviation « à observer » (non mesurée) est toujours de faible confiance. */
 export function confidenceLevel(status: FindingStatus, score: number): ConfidenceLevel {
-  if (status === 'observe') return 'low';
+  if (status === 'observe' || status === 'doubt') return 'low';
   if (status === 'absent' || status === 'insufficient_data') return 'none';
   return score >= 0.6 ? 'high' : score >= 0.35 ? 'moderate' : 'low';
 }
 
-const STATE_RANK: Record<DeviationState, number> = { present: 0, possible: 1, observe: 2, insufficient: 3, absent: 4 };
+const STATE_RANK: Record<DeviationState, number> = {
+  present: 0,
+  possible: 1,
+  doubt: 2,
+  observe: 3,
+  insufficient: 4,
+  absent: 5,
+};
 
 /** Causes du catalogue d'une déviation, classées par catégorie (ordre de `CAUSE_ORDER`, puis catégories inconnues). */
 export function causeGroups(deviationId: string): CauseGroup[] {
@@ -141,6 +185,7 @@ export function deviationReport(d: ProstheticAssessment['deviations'][number], l
     score: d.score,
     confidence: confidenceLevel(d.status, d.score),
     estimate: d.estimate,
+    uncertain: d.status === 'doubt',
     measured: d.criteria.map((c) => measuredLine(c, lang)),
     observeNote: observe ? (d.camera2dLimits ?? j?.camera2dLimits ?? OBSERVE_FALLBACK) : null,
     determinants: d.determinants.map((id) => {
@@ -159,20 +204,59 @@ export function deviationReport(d: ProstheticAssessment['deviations'][number], l
   };
 }
 
+const optionReport = (o: DifferentialResult, lang: Lang): DifferentialOptionReport => ({
+  id: o.id,
+  rank: o.rank,
+  kind: o.kind,
+  name: lang === 'en' ? o.name_en : o.name_fr,
+  lean: o.lean,
+  supports: o.supports.map((c) => measuredLine(c, lang)),
+  against: o.against.map((c) => measuredLine(c, lang)),
+  causes: o.causes,
+  refs: o.refs,
+  unvalidated: o.unvalidatedThresholds.length > 0,
+});
+
+/** Défauts du côté sain avec diagnostics différentiels, au modèle du rapport. */
+export function differentialReports(list: readonly FindingResult[], lang: Lang = 'fr'): DifferentialFindingReport[] {
+  return list
+    .filter((f) => f.differentials.length > 0)
+    .map((f) => ({
+      findingId: f.id,
+      name: lang === 'en' ? f.name_en : f.name_fr,
+      side: f.side === 'L' ? 'left' : 'right',
+      status: f.status,
+      options: f.differentials.map((o) => optionReport(o, lang)),
+    }));
+}
+
 /** Rapport complet : TOUTES les déviations du niveau, classées (présentes, possibles, à observer, insuffisantes, absentes). */
 export function buildProstheticReport(p: ProstheticAssessment, lang: Lang = 'fr'): ProstheticReport {
   const entries = p.deviations
     .map((d, i) => ({ r: deviationReport(d, lang), i }))
     .sort((x, y) => STATE_RANK[x.r.state] - STATE_RANK[y.r.state] || x.i - y.i)
     .map((x) => x.r);
-  const counts: Record<DeviationState, number> = { present: 0, possible: 0, observe: 0, insufficient: 0, absent: 0 };
+  const counts: Record<DeviationState, number> = {
+    present: 0,
+    possible: 0,
+    doubt: 0,
+    observe: 0,
+    insufficient: 0,
+    absent: 0,
+  };
   for (const e of entries) counts[e.state]++;
-  const refs = [...new Set(entries.flatMap((e) => e.refs))];
+  const refs = [
+    ...new Set([
+      ...entries.flatMap((e) => e.refs),
+      ...p.soundSideDifferentials.flatMap((f) => f.differentials.flatMap((o) => o.refs)),
+    ]),
+  ];
   return {
     level: p.prosthesis.level,
     catalogLevel: p.catalogLevel,
     side: p.prosthesis.side === 'L' ? 'left' : 'right',
     entries,
+    differentials: differentialReports(p.soundSideDifferentials, lang),
     counts,
     disclaimer: p.disclaimer,
     refs,
@@ -249,6 +333,7 @@ export function parseProstheticAssessment(result: unknown): ProstheticAssessment
     prosthesis: o.prosthesis,
     catalogLevel: o.catalogLevel ?? 'transtibial',
     deviations: o.deviations,
+    soundSideDifferentials: Array.isArray(o.soundSideDifferentials) ? o.soundSideDifferentials : [],
     disclaimer: o.disclaimer ?? PROSTHETIC_CATALOG.disclaimer,
     audience: 'clinician',
     requiresClinicianValidation: true,

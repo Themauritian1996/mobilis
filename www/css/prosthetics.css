@@ -46,3 +46,15 @@
   .pros-lines { display: block; }
   .pros-notes { border: 1px solid #888; background: #fff; color: #000; resize: none; }
 }
+
+/* Diagnostics différentiels (défaut du côté sain pouvant être une compensation) */
+.pros-ddx h3 { font-size: var(--fs-md); margin: 0 0 4px; }
+.pros-ddx-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 10px; }
+.pros-ddx-item { border-inline-start: 4px solid var(--line); padding: 4px 0 4px 10px; }
+.pros-ddx-item.lean-favoured { border-color: var(--neg); }
+.pros-ddx-item.lean-plausible { border-color: var(--warn); }
+.pros-ddx-item h4 { font-size: var(--fs-md); margin: 0 0 4px; }
+.pros-ddx-rank { color: var(--muted); font-weight: 400; }
+.pros-ddx-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 16px; }
+.pros-ddx-col h5 { font-size: var(--fs-sm); margin: 4px 0; }
+.pros-ddx-col li { margin: 4px 0; }

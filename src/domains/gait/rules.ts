@@ -9,10 +9,10 @@
  */
 import { DEFAULT_GAIT_CONFIG, type GaitConfig } from './config.ts';
 import type { DeterminantId } from './determinant-ids.ts';
-import type { GaitAnalysis, GaitMetric, GaitView, Side, ThresholdType } from './types.ts';
+import type { GaitAnalysis, GaitMetric, GaitView, ProsthesisInput, Side, ThresholdType } from './types.ts';
 
 export type CriterionStatus = 'confident' | 'doubt' | 'absent' | 'unavailable';
-export type CriterionRole = 'primary' | 'required' | 'supporting' | 'compensation' | 'contrary';
+export type CriterionRole = 'primary' | 'required' | 'supporting' | 'compensation' | 'companion' | 'contrary';
 
 /** Accès aux métriques fusionnées de plusieurs vues. */
 export interface MetricSource {
@@ -65,7 +65,67 @@ export interface CriterionResult {
   readonly estimate: boolean;
 }
 
-export type FindingStatus = 'probable' | 'possible' | 'absent' | 'insufficient_data' | 'observe';
+/**
+ * `doubt` = incertain, JAMAIS retenu : la mesure principale dépasse le seuil mais le signe d'accompagnement exigé par la
+ * littérature (`FindingDefinition.companionRequired`) est absent (ex. hip hiking sans genou raide ni membre long).
+ */
+export type FindingStatus = 'probable' | 'possible' | 'doubt' | 'absent' | 'insufficient_data' | 'observe';
+
+/** Sens d'un diagnostic différentiel dans la liste ordonnée (lecture des signes pour / contre, pas une probabilité). */
+export type DifferentialLean = 'favoured' | 'plausible' | 'less_likely' | 'undetermined';
+
+/** Une cause à vérifier d'un diagnostic différentiel (identifiant stable pour la traduction ; texte français). */
+export interface DifferentialCause {
+  readonly id: string;
+  readonly text: string;
+}
+
+/**
+ * Diagnostic différentiel d'un défaut qui peut être la COMPENSATION d'un autre défaut (ou son mimétisme) : liste
+ * ordonnée, chacun avec ses signes POUR et CONTRE (critères évalués sur les métriques, mêmes champs que `why`).
+ */
+export interface DifferentialResult {
+  readonly id: string;
+  /** Rang dans la liste ordonnée (1 = le mieux soutenu ; à égalité, ordre de déclaration). */
+  readonly rank: number;
+  readonly kind: 'compensation' | 'primary';
+  readonly name_fr: string;
+  readonly name_en: string;
+  readonly lean: DifferentialLean;
+  readonly supports: readonly CriterionResult[];
+  readonly against: readonly CriterionResult[];
+  /** Pondération des signes présents (« confiant » = 1, « doute » = 0,5) : pour − contre. */
+  readonly net: number;
+  readonly causes: readonly DifferentialCause[];
+  readonly refs: readonly string[];
+  readonly unvalidatedThresholds: readonly { criterion: string; type: 'proposed_heuristic' | 'to_verify' }[];
+  readonly requiresClinicianValidation: true;
+}
+
+export interface DifferentialOptionDef {
+  readonly id: string;
+  readonly kind: 'compensation' | 'primary';
+  readonly name_fr: string;
+  readonly name_en: string;
+  readonly causes: readonly DifferentialCause[];
+  readonly supports: readonly CriterionSpec[];
+  readonly against: readonly CriterionSpec[];
+  readonly refs: readonly string[];
+}
+
+export interface DifferentialContext {
+  readonly finding: FindingResult;
+  readonly findings: readonly FindingResult[];
+  readonly src: MetricSource;
+  readonly prosthesis: ProsthesisInput | undefined;
+}
+
+/** Règle : quand `applies`, le défaut `findingId` porte la liste ordonnée `options` (diagnostics différentiels). */
+export interface DifferentialRule {
+  readonly findingId: string;
+  readonly applies: (ctx: DifferentialContext) => boolean;
+  readonly options: readonly DifferentialOptionDef[];
+}
 
 export interface FindingResult {
   readonly id: string;
@@ -80,7 +140,12 @@ export interface FindingResult {
   readonly why: readonly CriterionResult[];
   readonly criteria: readonly CriterionResult[];
   readonly causes: readonly string[];
-  readonly differentials: readonly string[];
+  /** Diagnostics différentiels simples (noms, issus du catalogue) : pas de signes pour / contre. */
+  readonly differentialNotes: readonly string[];
+  /** Diagnostics différentiels structurés (liste ordonnée, signes pour / contre) quand le défaut peut être une compensation. */
+  readonly differentials: readonly DifferentialResult[];
+  /** `companion_missing` : statut « doute » faute de signe d'accompagnement exigé. */
+  readonly uncertainReason: 'companion_missing' | null;
   /** Suggestions : d'abord la restauration du/des déterminant(s) altéré(s), puis la prise en charge de la littérature. */
   readonly suggestions: readonly string[];
   readonly references: readonly string[];
@@ -102,7 +167,8 @@ export interface FindingDefinition {
   readonly criteria: readonly CriterionSpec[];
   readonly determinants: readonly DeterminantId[];
   readonly causes: readonly string[];
-  readonly differentials: readonly string[];
+  /** Diagnostics différentiels simples (noms). */
+  readonly differentialNotes: readonly string[];
   readonly management: readonly string[];
   readonly refs: readonly string[];
   readonly evidenceLevel: string | null;
@@ -118,6 +184,12 @@ export interface FindingDefinition {
    * (décision clinique du 23 nov. 2026 : corrélation obligatoire avec les compensations).
    */
   readonly doubtNeeds?: readonly CriterionRole[];
+  /**
+   * Signe d'accompagnement EXIGÉ par la littérature (rôle `companion`) : si le critère principal dépasse le seuil
+   * (« doute » ou « confiant ») mais qu'aucun critère de ces rôles n'est observé, le statut est `doubt` (incertain),
+   * jamais retenu (décision clinique du 29 nov. 2026 : hip hiking).
+   */
+  readonly companionRequired?: readonly CriterionRole[];
 }
 
 // ------------------------------------------------------------------------------------------------ Sources
@@ -336,7 +408,9 @@ export function evaluateFinding(
   const criteria = def.criteria.map((c) => evaluateCriterion(c, src, side));
   const prim = criteria.filter((c) => c.role === 'primary');
   const req = criteria.filter((c) => c.role === 'required');
-  const support = criteria.filter((c) => c.role === 'supporting' || c.role === 'compensation');
+  const support = criteria.filter(
+    (c) => c.role === 'supporting' || c.role === 'compensation' || c.role === 'companion',
+  );
   const contrary = criteria.filter((c) => c.role === 'contrary');
   const why = criteria.filter((c) => c.role !== 'contrary' && present(c));
   const unvalidatedThresholds = criteria
@@ -344,6 +418,7 @@ export function evaluateFinding(
     .map((c) => ({ criterion: c.id, type: c.thresholdStatus as 'proposed_heuristic' | 'to_verify' }));
   let status: FindingStatus;
   let score = 0;
+  let uncertainReason: FindingResult['uncertainReason'] = null;
   const available = prim.filter((c) => c.status !== 'unavailable');
   if (def.observeOnly) {
     status = 'observe';
@@ -356,7 +431,15 @@ export function evaluateFinding(
     const reqOk = req.every((c) => c.status === 'unavailable' || present(c));
     const corroborated =
       conf || !def.doubtNeeds || criteria.some((c) => def.doubtNeeds!.includes(c.role) && present(c));
-    if ((conf || doubt) && reqOk && corroborated) {
+    const companionMissing =
+      def.companionRequired !== undefined &&
+      !criteria.some((c) => def.companionRequired!.includes(c.role) && present(c));
+    if ((conf || doubt) && reqOk && corroborated && companionMissing) {
+      // Mesure principale au-delà du seuil, mais sans le signe d'accompagnement exigé : incertain, jamais retenu.
+      status = 'doubt';
+      score = 0.1;
+      uncertainReason = 'companion_missing';
+    } else if ((conf || doubt) && reqOk && corroborated) {
       score = conf ? 0.6 : 0.35;
       score += Math.min(0.3, 0.1 * support.filter(present).length);
       score -= 0.15 * contrary.filter(present).length;
@@ -377,7 +460,9 @@ export function evaluateFinding(
     why,
     criteria,
     causes: def.causes,
-    differentials: def.differentials,
+    differentialNotes: def.differentialNotes,
+    differentials: [],
+    uncertainReason,
     suggestions: [...restore, ...def.management],
     references: def.refs,
     determinants: def.determinants,
@@ -397,4 +482,79 @@ function mean(x: readonly number[]): number {
 /** Nombre de cycles valides minimal atteint pour ce côté dans au moins une analyse. */
 export function enoughCycles(analyses: readonly GaitAnalysis[], side: Side, cfg: GaitConfig): boolean {
   return analyses.some((a) => a.cycles.filter((c) => c.side === side && !c.rejected).length >= cfg.minCyclesPerSide);
+}
+
+// ------------------------------------------------------------------------------------------------ Diagnostics différentiels
+
+const WEIGHT: Record<CriterionStatus, number> = { confident: 1, doubt: 0.5, absent: 0, unavailable: 0 };
+
+/**
+ * Évalue les options d'une règle (chaque critère une seule fois, même s'il sert « pour » d'une option et « contre »
+ * d'une autre), les classe par soutien net décroissant (égalité : ordre de déclaration) et leur donne une lecture :
+ * `favoured` (premier, écart ≥ 1 avec le suivant), `less_likely` (écart ≥ 1 avec le premier), sinon `plausible` ;
+ * `undetermined` si aucun signe n'est observé. Le statut du défaut n'est JAMAIS modifié.
+ */
+export function evaluateDifferentials(rule: DifferentialRule, src: MetricSource, side: Side): DifferentialResult[] {
+  const cache = new Map<string, CriterionResult>();
+  const ev = (spec: CriterionSpec): CriterionResult => {
+    let r = cache.get(spec.id);
+    if (!r) {
+      r = evaluateCriterion(spec, src, side);
+      cache.set(spec.id, r);
+    }
+    return r;
+  };
+  const sum = (l: readonly CriterionResult[]): number => l.reduce((a, c) => a + WEIGHT[c.status], 0);
+  const rows = rule.options.map((o, order) => {
+    const supports = o.supports.map(ev);
+    const against = o.against.map(ev);
+    return { o, order, supports, against, net: sum(supports) - sum(against) };
+  });
+  const anySign = rows.some((r) => sum(r.supports) + sum(r.against) > 0);
+  rows.sort((a, b) => b.net - a.net || a.order - b.order);
+  const top = rows[0]?.net ?? 0;
+  const second = rows[1]?.net ?? Number.NEGATIVE_INFINITY;
+  return rows.map((r, i): DifferentialResult => {
+    const lean: DifferentialLean = !anySign
+      ? 'undetermined'
+      : i === 0
+        ? top - second >= 1
+          ? 'favoured'
+          : 'plausible'
+        : top - r.net >= 1
+          ? 'less_likely'
+          : 'plausible';
+    const unvalidated = [...r.supports, ...r.against]
+      .filter((c) => c.thresholdStatus === 'proposed_heuristic' || c.thresholdStatus === 'to_verify')
+      .map((c) => ({ criterion: c.id, type: c.thresholdStatus as 'proposed_heuristic' | 'to_verify' }));
+    return {
+      id: r.o.id,
+      rank: i + 1,
+      kind: r.o.kind,
+      name_fr: r.o.name_fr,
+      name_en: r.o.name_en,
+      lean,
+      supports: r.supports,
+      against: r.against,
+      net: r.net,
+      causes: r.o.causes,
+      refs: r.o.refs,
+      unvalidatedThresholds: unvalidated,
+      requiresClinicianValidation: true,
+    };
+  });
+}
+
+/** Attache les diagnostics différentiels aux défauts concernés (les règles décident si elles s'appliquent). */
+export function applyDifferentials(
+  findings: readonly FindingResult[],
+  rules: readonly DifferentialRule[],
+  src: MetricSource,
+  prosthesis?: ProsthesisInput,
+): FindingResult[] {
+  return findings.map((f) => {
+    const rule = rules.find((r) => r.findingId === f.id);
+    if (!rule || !rule.applies({ finding: f, findings, src, prosthesis })) return f;
+    return { ...f, differentials: evaluateDifferentials(rule, src, f.side) };
+  });
 }

@@ -708,6 +708,16 @@
       "title": "Observational Gait Analysis Handbook",
       "status": "to_verify",
       "notes": "Cité par AAPM&R ; édition et éditeur non vérifiés."
+    },
+    {
+      "id": "stanhope2014",
+      "type": "article",
+      "authors": "Stanhope VA, Knarr BA, Reisman DS, Higginson JS",
+      "year": 2014,
+      "title": "Frontal plane compensatory strategies associated with self-selected walking speed in individuals post-stroke",
+      "journal": "Clinical Biomechanics",
+      "status": "verified_secondary",
+      "notes": "Résumé consulté (page QxMD, 21 participants post-AVC) : l'élévation du bassin (pelvic hiking) et la circumduction compensent une flexion du genou et une dorsiflexion de la cheville réduites en oscillation. Volume, pages et DOI non confirmés : to_verify."
     }
   ]
 }

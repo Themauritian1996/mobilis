@@ -4,10 +4,10 @@ Données cliniques sourcées pour les sections 4.5, 5, 6 et 7 de `docs/spec-v2.m
 
 | Fichier | Contenu | Entrées |
 |---|---|---|
-| `references.json` | Références (id, auteurs, année, titre, revue/éditeur, DOI/URL/ISBN, `status`) | 56 (42 `verified`, 7 `verified_secondary`, 7 `to_verify`) |
+| `references.json` | Références (id, auteurs, année, titre, revue/éditeur, DOI/URL/ISBN, `status`) | 57 (42 `verified`, 8 `verified_secondary`, 7 `to_verify`) |
 | `norms.json` | Normes adultes : 10 blocs spatio-temporels (vitesse, cadence, pas, appui/oscillation, double appui, largeur de base, MCID), 8 phases de Perry (timing), angles par phase (8) + 4 normes avec écart-type, 5 mesures frontales/tronc, 6 fiches de précision 2D | 41 blocs |
 | `findings.json` | Défauts de marche : critères mesurables, causes, diagnostics différentiels, prise en charge, niveau de preuve, limites 2D | 18 |
-| `prosthetic-findings.json` | Déviations de marche chez l'amputé (TT, TF ; désarticulation/Syme signalés `to_verify`), causes par catégorie, suggestions à discuter avec le prothésiste, signes de prothèse trop longue ou trop courte | 18 |
+| `prosthetic-findings.json` | Déviations de marche chez l'amputé (TT, TF ; désarticulation/Syme signalés `to_verify`), causes par catégorie, suggestions à discuter avec le prothésiste, signes de prothèse trop longue ou trop courte ; règles de diagnostics différentiels (pied tombant sain vs vaulting) et de signe d'accompagnement du hip hiking (29 nov. 2026, `to_verify`) | 18 |
 | `assistive-devices.json` | Ajustement de la canne, des béquilles axillaires, d'avant-bras et à plateforme, du déambulateur ; formules par la taille ; vérification de l'angle du coude par caméra | 5 aides |
 
 ## Méthode

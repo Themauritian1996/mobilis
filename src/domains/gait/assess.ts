@@ -4,6 +4,7 @@
  * Aucune sortie n'est un diagnostic : `requiresClinicianValidation: true` partout.
  */
 import { DEFAULT_GAIT_CONFIG, type GaitConfig } from './config.ts';
+import { DIFFERENTIAL_RULES } from './data/differentials.ts';
 import { GAIT_FINDINGS } from './data/findings.ts';
 import { restorationGoals } from './determinant-ids.ts';
 import {
@@ -13,8 +14,15 @@ import {
   type HealthStatus,
   type JointPhaseResult,
 } from './determinants.ts';
-import { enoughCycles, evaluateFinding, metricSource, type FindingDefinition, type FindingResult } from './rules.ts';
-import type { GaitAnalysis, GaitMetric, Side } from './types.ts';
+import {
+  applyDifferentials,
+  enoughCycles,
+  evaluateFinding,
+  metricSource,
+  type FindingDefinition,
+  type FindingResult,
+} from './rules.ts';
+import type { GaitAnalysis, GaitMetric, ProsthesisInput, Side } from './types.ts';
 
 /** Évalue un catalogue de défauts sur les analyses (toutes vues fusionnées). */
 export function evaluateFindings(
@@ -36,6 +44,24 @@ export function evaluateFindings(
     }
   }
   return out;
+}
+
+/** Prothèse déclarée à la capture (`patient.prosthesis`), première analyse qui en porte une. */
+export function prosthesisOf(analyses: readonly GaitAnalysis[]): ProsthesisInput | undefined {
+  return analyses.find((a) => a.patient.prosthesis)?.patient.prosthesis;
+}
+
+/**
+ * Défauts du moteur avec leurs diagnostics différentiels (défaut pouvant être la compensation d'un autre : voir
+ * `data/differentials.ts`). `prosthesis` : celle de la capture par défaut. Le statut des défauts n'est pas modifié.
+ */
+export function withDifferentials(
+  findings: readonly FindingResult[],
+  analyses: readonly GaitAnalysis[],
+  config: GaitConfig = DEFAULT_GAIT_CONFIG,
+  prosthesis: ProsthesisInput | undefined = prosthesisOf(analyses),
+): FindingResult[] {
+  return applyDifferentials(findings, DIFFERENTIAL_RULES, metricSource(analyses, config), prosthesis);
 }
 
 export interface GaitAssessment {
@@ -80,7 +106,7 @@ export function assessGait(
   analyses: readonly GaitAnalysis[],
   config: GaitConfig = DEFAULT_GAIT_CONFIG,
 ): GaitAssessment {
-  const findings = evaluateFindings(GAIT_FINDINGS, analyses, config);
+  const findings = withDifferentials(evaluateFindings(GAIT_FINDINGS, analyses, config), analyses, config);
   const determinants = evaluateDeterminants(analyses, findings, config);
   return {
     findings,

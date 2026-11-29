@@ -30,6 +30,7 @@ export {
   buildChecklist,
   buildProstheticReport,
   causeGroups,
+  differentialReports,
   fmtNumber,
   formatValue,
   parseProstheticAssessment,
@@ -43,5 +44,7 @@ export {
   type ChecklistItem,
   type Lang,
   type DeviationReport,
+  type DifferentialFindingReport,
+  type DifferentialOptionReport,
   type ProstheticReport,
 } from './report.ts';
