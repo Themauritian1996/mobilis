@@ -17,6 +17,18 @@
 // The Clinical Measurement of Joint Motion, 1994) et des Guides de l'AMA (5e éd.) ; elles sont indicatives (âge, sexe, morphologie).
 
 import type { Landmark } from './index.ts';
+import {
+  fromUpOf,
+  interiorOf,
+  robustAngle,
+  segmentOf,
+  withOutOfPlane,
+  type AngleMethod,
+  type DepthSources,
+  type OutOfPlaneConfig,
+  type RobustAngle,
+  type TrueLengths,
+} from './out-of-plane.ts';
 
 /** Côté du PATIENT (point 11 / 23… = gauche du patient). */
 export type Side = 'L' | 'R';
@@ -42,6 +54,10 @@ export interface RomFrame {
   readonly h: number;
   readonly world?: readonly (Pt3 | undefined)[] | null | undefined;
   readonly hand?: { readonly lm?: readonly Landmark[]; readonly world?: readonly Landmark[] } | null | undefined;
+  /** (option) longueurs vraies des segments (pixels, image courante) : correction par raccourcissement apparent. */
+  readonly seg?: TrueLengths | null | undefined;
+  /** (option) seuils de la correction hors plan (ADR 0010). */
+  readonly oop?: Partial<OutOfPlaneConfig> | null | undefined;
 }
 
 /** Sommet et deux extrémités (pixels) pour dessiner l'arc d'angle. */
@@ -57,6 +73,12 @@ export interface RomResult {
   vis: number;
   q?: number;
   draw?: RomDraw | null;
+  /** Segment trop incliné hors du plan de la caméra (ADR 0010) : consigne « Tournez-vous bien de profil ». */
+  outOfPlane?: boolean;
+  /** Inclinaison hors plan estimée (°). */
+  tiltDeg?: number | null;
+  /** Méthode retenue : 2D brut, 3D monde, 2D corrigé ou fusion. */
+  method?: AngleMethod;
 }
 
 export type RomCalc = (f: RomFrame, side: Side) => RomResult | null;
@@ -102,6 +124,40 @@ export function signedToward(u: Pt, v: Pt, ref: Pt): number {
   return cu > 0 === cr > 0 ? a : -a;
 }
 const minVis = (...pts: readonly (VPt | null | undefined)[]): number => Math.min(...pts.map((p) => (p ? p.v : 0)));
+
+// ---------- Correction hors plan (ADR 0010) ----------
+/** Sources 3D de l'image (worldLandmarks, z normalisés, longueurs vraies) ; null = calcul 2D strict (inchangé). */
+function depthOf(f: RomFrame): DepthSources | null {
+  if (!f.world && !f.seg) return null;
+  return {
+    world: f.world ?? null,
+    z: f.lm ? f.lm.map((l) => (l && typeof l.z === 'number' ? l.z : null)) : null,
+    lengths: f.seg ?? null,
+  };
+}
+/** Angle robuste entre les segments sommet → a et sommet → b (indices MediaPipe), ou null sans sources 3D. */
+function robustAt(
+  f: RomFrame,
+  c: Pt,
+  ci: number,
+  a: Pt,
+  ai: number,
+  b: Pt | null,
+  bi: number | null,
+): RobustAngle | null {
+  const S = depthOf(f);
+  if (!S) return null;
+  const sa = segmentOf(sub(a, c), ci, ai, S);
+  if (b === null || bi === null) return robustAngle([sa], fromUpOf, withOutOfPlane(f.oop));
+  return robustAngle([sa, segmentOf(sub(b, c), ci, bi, S)], interiorOf, withOutOfPlane(f.oop));
+}
+/** Champs de qualité ajoutés au résultat quand la correction a pu être évaluée. */
+const oopFields = (r: RobustAngle, q = 1): Pick<RomResult, 'q' | 'outOfPlane' | 'tiltDeg' | 'method'> => ({
+  q: Math.round(q * r.confidence * 1000) / 1000,
+  outOfPlane: r.outOfPlane,
+  tiltDeg: r.tiltDeg,
+  method: r.method,
+});
 
 /** Sens où regarde le patient en vue de profil : +1 = vers la droite de l'image, −1 = vers la gauche, 0 = inconnu.
  *  `prefer: 'foot'` (fente cheville) : orientation du pied ; sinon nez / oreilles puis pied. */
@@ -156,7 +212,11 @@ function shoulderFlex(f: RomFrame, side: Side): RomResult | null {
   if (!sh || !el || !hip || !fc) return null;
   const u = sub(hip, sh),
     v = sub(el, sh);
-  return { deg: signedToward(u, v, { x: fc, y: 0 }), vis: minVis(sh, el, hip), draw: { c: sh, a: hip, b: el } };
+  const d2 = signedToward(u, v, { x: fc, y: 0 });
+  const base = { deg: d2, vis: minVis(sh, el, hip), draw: { c: sh, a: hip, b: el } };
+  // hors plan : amplitude = angle 3D tronc–bras (élévation), signe (avant / arrière) donné par l'image
+  const r = robustAt(f, sh, LM.sh[side], hip, LM.hip[side], el, LM.el[side]);
+  return r ? { ...base, deg: (d2 < 0 ? -1 : 1) * r.deg, ...oopFields(r) } : base;
 }
 // Abduction d'épaule (vue de face) : même angle dans le plan frontal, positif quand le bras s'éloigne du corps.
 function shoulderAbd(f: RomFrame, side: Side): RomResult | null {
@@ -168,7 +228,10 @@ function shoulderAbd(f: RomFrame, side: Side): RomResult | null {
   const u = sub(hip, sh),
     v = sub(el, sh),
     out = { x: Math.sign(sh.x - sh2.x) || (side === 'L' ? 1 : -1), y: 0 };
-  return { deg: signedToward(u, v, out), vis: minVis(sh, el, hip, sh2), draw: { c: sh, a: hip, b: el } };
+  const d2 = signedToward(u, v, out);
+  const base = { deg: d2, vis: minVis(sh, el, hip, sh2), draw: { c: sh, a: hip, b: el } };
+  const r = robustAt(f, sh, LM.sh[side], hip, LM.hip[side], el, LM.el[side]);
+  return r ? { ...base, deg: (d2 < 0 ? -1 : 1) * r.deg, ...oopFields(r) } : base;
 }
 // Rotation externe d'épaule, coude au corps fléchi à 90° (vue de face). Le mouvement est dans le plan horizontal : de face l'avant-bras
 // pointe vers la caméra (raccourci en 2D). Deux estimations :
@@ -226,11 +289,13 @@ function elbowAngle(f: RomFrame, side: Side): RomResult | null {
     el = P(f, LM.el[side]),
     wr = P(f, LM.wr[side]);
   if (!sh || !el || !wr) return null;
-  return {
+  const base = {
     deg: 180 - interior(sh, el, wr),
     vis: minVis(sh, el, wr),
     draw: { c: el, a: { x: el.x + (el.x - sh.x), y: el.y + (el.y - sh.y) }, b: wr },
   };
+  const r = robustAt(f, el, LM.el[side], sh, LM.sh[side], wr, LM.wr[side]);
+  return r ? { ...base, deg: 180 - r.deg, ...oopFields(r) } : base;
 }
 // Poignet : angle entre l'avant-bras (coude → poignet, pose) et l'axe de la main (poignet → base du majeur, points 0 → 9 de la main ;
 // sinon poignet → milieu index/auriculaire de la pose). Avant-bras à plat, paume vers le bas, main dépassant du bord (vue de profil) :
@@ -283,11 +348,13 @@ function hipFlex(f: RomFrame, side: Side): RomResult | null {
     hip = P(f, LM.hip[side]),
     kn = P(f, LM.kn[side]);
   if (!sh || !hip || !kn) return null;
-  return {
+  const base = {
     deg: 180 - interior(sh, hip, kn),
     vis: minVis(sh, hip, kn),
     draw: { c: hip, a: { x: hip.x + (hip.x - sh.x), y: hip.y + (hip.y - sh.y) }, b: kn },
   };
+  const r = robustAt(f, hip, LM.hip[side], sh, LM.sh[side], kn, LM.kn[side]);
+  return r ? { ...base, deg: 180 - r.deg, ...oopFields(r) } : base;
 }
 // Genou : flexion = 180° − angle intérieur hanche–genou–cheville ; extension = déficit d'extension (0° = jambe tendue).
 function kneeAngle(f: RomFrame, side: Side): RomResult | null {
@@ -295,11 +362,13 @@ function kneeAngle(f: RomFrame, side: Side): RomResult | null {
     kn = P(f, LM.kn[side]),
     an = P(f, LM.an[side]);
   if (!hip || !kn || !an) return null;
-  return {
+  const base = {
     deg: 180 - interior(hip, kn, an),
     vis: minVis(hip, kn, an),
     draw: { c: kn, a: { x: kn.x + (kn.x - hip.x), y: kn.y + (kn.y - hip.y) }, b: an },
   };
+  const r = robustAt(f, kn, LM.kn[side], hip, LM.hip[side], an, LM.an[side]);
+  return r ? { ...base, deg: 180 - r.deg, ...oopFields(r) } : base;
 }
 // Cheville, fente genou au mur : inclinaison du tibia (cheville → genou) par rapport à la verticale, positive vers l'avant (sens du pied).
 // Mesure en charge (« weight-bearing lunge test »), ≠ dorsiflexion goniométrique sans charge (AAOS 20°).
@@ -309,7 +378,10 @@ function ankleLunge(f: RomFrame, side: Side): RomResult | null {
     fc = facing(f, side, 'foot');
   if (!kn || !an || !fc) return null;
   const deg = Math.atan2((kn.x - an.x) * fc, an.y - kn.y) * DEG;
-  return { deg, vis: minVis(kn, an), draw: { c: an, a: { x: an.x, y: an.y - 1 }, b: kn } };
+  const base = { deg, vis: minVis(kn, an), draw: { c: an, a: { x: an.x, y: an.y - 1 }, b: kn } };
+  // hors plan : inclinaison 3D du tibia par rapport à la verticale, signe (vers l'avant) donné par l'image
+  const r = robustAt(f, an, LM.an[side], kn, LM.kn[side], null, null);
+  return r ? { ...base, deg: (deg < 0 ? -1 : 1) * r.deg, ...oopFields(r) } : base;
 }
 // Rotation cervicale (vue de face). Lacet de la tête estimé par le décalage horizontal du nez par rapport au milieu des oreilles,
 // rapporté à la largeur des épaules : le bout du nez est ≈ 0,30 × largeur des épaules en avant de l'axe des oreilles
