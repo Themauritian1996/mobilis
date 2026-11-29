@@ -729,10 +729,10 @@ const ISSUE_SHARE = 0.3,
 
 // Main : départ (« zéro ») pris seulement main posée et immobile dans l'image : poignet qui bouge de moins de 12 % de la
 // taille de la main et taille apparente stable (écart max − min ≤ 25 %) sur la fenêtre de calibration (une main qui entre dans le cadre,
-// ou qui s'en approche, ne donne pas de zéro). Trou de détection > 0,4 s pendant la calibration : fenêtre reprise.
+// ou qui s'en approche, ne donne pas de zéro). Trou de détection > 0,7 s pendant la calibration (une ou deux images manquées sur un téléphone lent : toléré) : fenêtre reprise.
 const CALIB_POS = 0.12,
   CALIB_SIZE = 0.25,
-  CALIB_GAP_MS = 400,
+  CALIB_GAP_MS = 700,
   CALIB_HAND_MS = 800,
   CALIB_HAND_LATE_MS = 3000;
 // Face de la main (paume / dos) vue dans l'image : décidée en 2D (palmSide2D, indépendant de la profondeur et de
@@ -1133,7 +1133,9 @@ export class Tracker {
     let b = base[side] + mean;
     if (s.angular) b = ((b + 540) % 360) - 180;
     base[side] = b;
-    if (cur3) this.base3 = cur3;
+    // direction 3D de départ (correction d'une main filmée de biais) : reprise seulement si le repos a nettement changé
+    // (une seule image 3D est bruitée ; la direction moyenne de la calibration reste meilleure pour un petit écart)
+    if (cur3 && Math.abs(mean) >= 0.2 * Math.abs(s.delta as number) * this.rom) this.base3 = cur3;
     this.stillPts = [];
     this.p = 0;
     this.u = 0;
@@ -1191,7 +1193,7 @@ export class Tracker {
     this.lastT = t;
     const s = this.spec;
     if (!this.side) this.side = this.forceSide || (p.hand ? 'R' : visibleSide(p));
-    // main perdue plus de 0,4 s : la fenêtre d'immobilité est reprise (le Tracker, lui, n'est jamais réinitialisé)
+    // main perdue plus de 0,7 s : la fenêtre d'immobilité est reprise (le Tracker, lui, n'est jamais réinitialisé)
     if (p.hand && prevT && t - prevT > CALIB_GAP_MS) this.stillPts = [];
 
     // Forme du mouvement comparée à la démonstration : suivie dès la première image (2 s d'observation avant de conclure)
@@ -1241,11 +1243,13 @@ export class Tracker {
       // départ immobile : les 18 dernières images doivent être stables (sinon le « zéro » serait pris en plein mouvement) ;
       // après ~4 s sans stabilité, on calibre quand même sur les dernières images
       // fenêtre glissante la plus courte qui couvre ≥ 0,54 s avec ≥ 8 mesures (= 18 images à 30 images/s, comme avant)
-      // main : fenêtre de 0,8 s (une extension tenue une demi-seconde au premier mouvement ne doit pas devenir le zéro)
-      const winMs = p.hand ? CALIB_HAND_MS : 540;
+      // main, mesure en valeur absolue (poignet) : fenêtre de 0,8 s (une extension tenue une demi-seconde au premier
+      // mouvement ne doit pas devenir le zéro : en valeur absolue, rien ne permettrait ensuite de le corriger)
+      const longCalib = !!p.hand && !!s.absRel;
+      const winMs = longCalib ? CALIB_HAND_MS : 540;
       while (this.calib.length > 8 && t - (this.calib[1] as Snap).t >= winMs) this.calib.shift();
       const full = this.calib.length >= 8 && t - (this.calib[0] as Snap).t >= winMs; // fenêtre pleine : ≥ 0,54 s et ≥ 8 mesures
-      const late = t - this.calibT0 > (p.hand ? CALIB_HAND_LATE_MS : 1450); // ~1,5 s sans stabilité (main : 3 s)
+      const late = t - this.calibT0 > (longCalib ? CALIB_HAND_LATE_MS : 1450); // ~1,5 s sans stabilité (poignet : 3 s)
       const tol =
         s.calibTol ??
         (this.mode === 'hold'
@@ -1279,8 +1283,8 @@ export class Tracker {
       })();
       if (full && posOk) {
         const d = sd('L');
-        // main : fenêtre de repli seulement si la mesure y était presque stable (pas un mouvement lent)
-        const near = !p.hand || !Number.isFinite(d) || d * 2 <= 1.5 * tol;
+        // poignet : fenêtre de repli seulement si la mesure y était presque stable (pas un mouvement lent)
+        const near = !longCalib || !Number.isFinite(d) || d * 2 <= 1.5 * tol;
         if (near && (!this.calibBest || d < this.calibBest.sd)) this.calibBest = { sd: d, win: this.calib.slice() };
       }
       const stable = full && posOk && (!Number.isFinite(sd('L')) || sd('L') * 2 <= tol);
@@ -1564,7 +1568,7 @@ export class Tracker {
       // absolue (poignet) qui ne redescend jamais sous ~10° laisse le compteur bloqué « en mouvement ».
       if (p.hand && this.floor === null && P < 0.28 && t - this.badPostureT > STILL_MS) {
         const st = this.stillSeg(STILL_TOL * Math.abs(s.delta as number) * this.rom);
-        if (st.ms >= STILL_MS && Math.abs(st.mean) > 0.04 * Math.abs(s.delta as number) * this.rom)
+        if (st.ms >= STILL_MS && Math.abs(st.mean) > 0.1 * Math.abs(s.delta as number) * this.rom)
           this.rezero(p, sideNow, st.mean, cur3);
       }
     }
