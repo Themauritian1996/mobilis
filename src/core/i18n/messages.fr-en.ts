@@ -1169,7 +1169,8 @@ export const D: Readonly<Record<'fr' | 'en', Readonly<Record<string, string>>>> 
     voiceTestSay: 'Voici la voix de ton coach. Si tu m’entends, tout fonctionne.',
     voiceTestAiSay: 'Voici la voix du coach IA. Tu bouges bien, continue comme ça.',
     voiceTest_ok: 'Voix de l’appareil : OK',
-    voiceTest_noEngine: 'Aucune synthèse vocale sur cet appareil. Installe ou active un moteur « Synthèse vocale » dans les réglages Android.',
+    voiceTest_noEngine:
+      'Aucune synthèse vocale sur cet appareil. Installe ou active un moteur « Synthèse vocale » dans les réglages Android.',
     voiceTest_lang: 'La langue de la voix n’est pas installée sur cet appareil (réglages Android → synthèse vocale).',
     voiceTest_noAi: 'Test IA ignoré : le coach IA est inactif (voir la raison ci-dessus).',
     voiceTest_aiFail: 'Le coach IA n’a pas répondu (clé, réseau ou quota).',
@@ -2370,7 +2371,8 @@ export const D: Readonly<Record<'fr' | 'en', Readonly<Record<string, string>>>> 
     voiceTestSay: 'This is your coach’s voice. If you can hear me, everything works.',
     voiceTestAiSay: 'This is the AI coach voice. You are moving well, keep going.',
     voiceTest_ok: 'Device voice: OK',
-    voiceTest_noEngine: 'No text-to-speech on this device. Install or enable a text-to-speech engine in Android settings.',
+    voiceTest_noEngine:
+      'No text-to-speech on this device. Install or enable a text-to-speech engine in Android settings.',
     voiceTest_lang: 'The voice language is not installed on this device (Android settings → text-to-speech).',
     voiceTest_noAi: 'AI test skipped: the AI coach is off (see the reason above).',
     voiceTest_aiFail: 'The AI coach did not answer (key, network or quota).',
