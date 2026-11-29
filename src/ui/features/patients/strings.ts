@@ -729,6 +729,51 @@ export const STRINGS = {
     ar: 'أداة تقييم سريرية غير معتمدة من وزارة الصحة الكندية: يجب أن يتحقق الطبيب المختص من الاقتراحات.',
     zh: '未获加拿大卫生部认证的临床评估工具：建议须由临床医生核实。',
   },
+  // Demande de transmission du dossier (audit #10) et suppression en ligne (audit #11)
+  eraseOnlineFail: {
+    fr: 'Vos dossiers cliniques en ligne n’ont pas pu être supprimés. Rien n’a été effacé : réessayez plus tard ou écrivez-nous.',
+    en: 'Your online clinical records could not be deleted. Nothing was erased: try again later or contact us.',
+  },
+  linkPending: {
+    fr: 'Demande envoyée : vos données seront transmises à votre clinicien quand il l’aura acceptée.',
+    en: 'Request sent: your data will be shared with your clinician once they accept it.',
+  },
+  linkRefused: {
+    fr: 'Votre clinicien n’a pas accepté la transmission du dossier : rien ne lui est envoyé.',
+    en: 'Your clinician did not accept the record sharing: nothing is sent to them.',
+  },
+  reqTitle: {
+    fr: 'Demandes de transmission',
+    en: 'Sharing requests',
+  },
+  reqIntro: {
+    fr: 'Ces patients ont importé l’un de vos programmes et demandent à vous transmettre leurs évaluations. Acceptez seulement les personnes que vous suivez : un dossier sera alors créé pour elles.',
+    en: 'These patients imported one of your programs and ask to share their assessments with you. Accept only people you follow: a record will then be created for them.',
+  },
+  reqProgram: {
+    fr: 'Programme {code}',
+    en: 'Program {code}',
+  },
+  reqNoName: {
+    fr: 'Patient sans nom',
+    en: 'Unnamed patient',
+  },
+  reqAccept: {
+    fr: 'Accepter',
+    en: 'Accept',
+  },
+  reqRefuse: {
+    fr: 'Refuser',
+    en: 'Decline',
+  },
+  reqDone: {
+    fr: 'Réponse enregistrée',
+    en: 'Answer saved',
+  },
+  reqErr: {
+    fr: 'Impossible d’enregistrer la réponse (connexion ?).',
+    en: 'Could not save the answer (connection?).',
+  },
 } as const satisfies FeatureStrings;
 
 export const tp = makeT(STRINGS);

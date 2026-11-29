@@ -17,7 +17,8 @@ import {
   type TimelineItem,
 } from '../../../domains/clinic/patients.ts';
 import type { Assessment, Patient } from '../../../core/types/clinical.ts';
-import { accountRecords } from '../../../services/db/records-install.ts';
+import { accountRecords, decideLink, linkRequests, linkStatus } from '../../../services/db/records-install.ts';
+import type { LinkRequest } from '../../../services/db/sync/links.ts';
 import { go, profile } from '../../app-state.ts';
 import { esc } from '../../components/html.ts';
 import { icon } from '../../components/icons.ts';
@@ -135,6 +136,7 @@ export async function viewPatientList(ctx: FeatureRouteContext): Promise<void> {
   ctx.root.innerHTML = screen(
     `<div class="topbar"><h1>${esc(tp('listTitle'))}</h1><button class="btn sm" data-a="new">${icon('plus', 16)} ${esc(tp('newPatient'))}</button></div>
     ${isOnlineAccount() ? '' : `<div class="banner" style="margin-bottom:12px">${icon('shield', 20)}<div>${esc(tp('localOnly'))}</div></div>`}
+    <div id="pt-req" aria-live="polite"></div>
     <label class="field pt-search"><span class="sr-only">${esc(tp('search'))}</span><input class="input" type="search" id="pt-q" placeholder="${esc(tp('search'))}" aria-label="${esc(tp('search'))}" value="${esc(lastQuery)}"></label>
     <div id="pt-list" aria-live="polite"><div class="card muted">${esc(tp('loading'))}</div></div>`,
     'clinic',
@@ -167,6 +169,7 @@ export async function viewPatientList(ctx: FeatureRouteContext): Promise<void> {
   };
   await load();
   syncThen(() => void load());
+  void drawRequests(ctx.root.querySelector<HTMLElement>('#pt-req')!, hash, () => syncThen(() => void load()));
   const q = ctx.root.querySelector<HTMLInputElement>('#pt-q')!;
   q.oninput = () => {
     lastQuery = q.value;
@@ -185,6 +188,46 @@ export async function viewPatientList(ctx: FeatureRouteContext): Promise<void> {
       toast(tp('saveErr'), 4000);
     }
   };
+}
+
+// ---------------------------------------------------------------- Demandes de transmission (audit #10)
+/** Clinicien : demandes en attente des patients qui ont importé un de ses programmes ; accepter ou refuser. */
+async function drawRequests(box: HTMLElement, hash: string, accepted: () => void): Promise<void> {
+  if (!isOnlineAccount()) return;
+  let reqs: LinkRequest[] = [];
+  try {
+    reqs = (await linkRequests()).filter((r) => r.status === 'pending');
+  } catch (e) {
+    console.warn(e);
+    return;
+  }
+  if (!stillOn(hash)) return;
+  if (!reqs.length) {
+    box.innerHTML = '';
+    return;
+  }
+  box.innerHTML = `<div class="card pt-req"><h2 style="margin-top:0">${esc(tp('reqTitle'))}</h2><p class="small muted">${esc(tp('reqIntro'))}</p><div class="stack">${reqs
+    .map(
+      (r, i) =>
+        `<div class="row between"><div class="grow"><b>${esc(r.displayName || tp('reqNoName'))}</b><br><small class="muted">${esc(tp('reqProgram', { code: r.code }))} · ${esc(fmtDate(r.requestedAt))}</small></div><button class="btn sm" data-req="${i}" data-st="approved">${esc(tp('reqAccept'))}</button><button class="btn sm ghost" data-req="${i}" data-st="refused">${esc(tp('reqRefuse'))}</button></div>`,
+    )
+    .join('')}</div></div>`;
+  for (const b of box.querySelectorAll<HTMLButtonElement>('[data-req]'))
+    b.onclick = async () => {
+      const r = reqs[Number(b.dataset['req'])];
+      const st = b.dataset['st'] === 'approved' ? 'approved' : 'refused';
+      if (!r) return;
+      b.disabled = true;
+      try {
+        await decideLink(r.code, r.patientUid, st);
+        toast(tp('reqDone'));
+        if (st === 'approved') accepted();
+      } catch (e) {
+        console.warn(e);
+        toast(tp('reqErr'), 4000);
+      }
+      void drawRequests(box, hash, accepted);
+    };
 }
 
 // ---------------------------------------------------------------- Chronologie (commune clinicien / patient)
@@ -396,6 +439,7 @@ export async function viewMyRecord(ctx: FeatureRouteContext): Promise<void> {
     `${topbar(tp('mineTitle'), '#/home')}
     <p class="muted small">${esc(tp('mineIntro'))}</p>
     ${sharing ? '' : `<div class="banner" style="margin-bottom:12px">${icon('shield', 20)}<div>${esc(tp('mineShareOff'))}</div></div>`}
+    <div id="pt-link" aria-live="polite"></div>
     ${me ? `<div class="card pt-id"><div class="row between"><div class="grow"><span class="eyebrow">${esc(tp('identity'))}</span><div><b>${esc(me.displayName || '—')}</b></div><div class="small muted">${esc(patientSubtitle(me))}</div></div><button class="btn sm ghost" data-a="edit">${esc(tp('editIdentity'))}</button></div></div>` : ''}
     <div class="pt-actions"><button class="btn pt-act" data-go="#/marche/${esc(enc)}">${icon('cam', 18)} ${esc(tp('actGait'))}</button><button class="btn ghost pt-act" data-go="#/suivi/${esc(enc)}">${icon('clock', 18)} ${esc(tp('actFollow'))}</button></div>
     <h2>${esc(tp('myAssessments'))}</h2><div id="pt-tl"><div class="card muted">${esc(tp('loading'))}</div></div>
@@ -420,6 +464,11 @@ export async function viewMyRecord(ctx: FeatureRouteContext): Promise<void> {
     fu.innerHTML = fitems.length
       ? `<div class="stack">${fitems.map((it) => itemHtml(it, uid, false)).join('')}</div>`
       : `<p class="muted">${esc(tp('none'))}</p>`;
+    const ls = sharing ? linkStatus() : 'none';
+    ctx.root.querySelector('#pt-link')!.innerHTML =
+      ls === 'pending' || ls === 'refused'
+        ? `<div class="banner" style="margin-bottom:12px">${icon('shield', 20)}<div>${esc(tp(ls === 'pending' ? 'linkPending' : 'linkRefused'))}</div></div>`
+        : '';
     const n = isOnlineAccount() ? (accountRecords()?.current().pending() ?? 0) : 0;
     ctx.root.querySelector('#pt-pending')!.textContent = n
       ? `${tp('syncPending', { n })}${navigator.onLine === false ? ' — ' + tp('offlineNote') : ''}`

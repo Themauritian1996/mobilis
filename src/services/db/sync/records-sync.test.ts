@@ -218,7 +218,7 @@ describe('synchronisation', () => {
 
 describe('partage patient → clinicien et création automatique du dossier', () => {
   const setup = () => {
-    const cloud = createFakeCloud({ ABC234: { by: 'clin' } });
+    const cloud = createFakeCloud({ ABC234: { by: 'clin', approved: ['pat'] } });
     let target: ShareTarget | null | undefined = { uid: 'clin', via: 'ABC234' };
     const pat = device(createMemoryRecordsKv(), 'pat', cloud, { shareTarget: async () => target });
     const clin = device(createMemoryRecordsKv(), 'clin', cloud);
@@ -334,6 +334,33 @@ describe('partage patient → clinicien et création automatique du dossier', ()
     expect(r.ok).toBe(false);
     expect((r.error as { code?: string }).code).toBe('permission-denied');
     expect(pat.pending()).toBe(1);
+  });
+
+  it('audit #10 : connaître le code sans demande acceptée → partage refusé, rien n’est imposé au clinicien', async () => {
+    const cloud = createFakeCloud({ ABC234: { by: 'clin', approved: ['pat'] } });
+    const evil = device(createMemoryRecordsKv(), 'intrus', cloud, {
+      shareTarget: async () => ({ uid: 'clin', via: 'ABC234' }),
+    });
+    await evil.db.set('assessments', 'a1', assessment('a1', 'intrus', 'intrus'));
+    const r = await evil.sync();
+    expect(r.ok).toBe(false);
+    expect((r.error as { code?: string }).code).toBe('permission-denied');
+    const clin = device(createMemoryRecordsKv(), 'clin', cloud);
+    expect((await clin.sync()).created).toBe(0);
+    expect(await clin.db.query('assessments')).toHaveLength(0);
+  });
+
+  it('création automatique limitée aux patients acceptés (linkedPatients)', async () => {
+    const { pat, cloud } = setup();
+    await pat.db.set('assessments', 'a1', assessment('a1', 'pat', 'pat'));
+    await pat.sync();
+    let linked: ReadonlySet<string> | undefined = new Set();
+    const clin = device(createMemoryRecordsKv(), 'clin', cloud, { linkedPatients: async () => linked });
+    expect((await clin.sync()).created).toBe(0); // demande refusée ou révoquée depuis
+    linked = undefined;
+    expect((await clin.sync()).created).toBe(0); // inconnu (hors ligne) : on attend
+    linked = new Set(['pat']);
+    expect((await clin.sync()).created).toBe(1);
   });
 
   it('suppression Loi 25 : appareil et en ligne', async () => {

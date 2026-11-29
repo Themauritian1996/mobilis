@@ -423,7 +423,7 @@ export async function setRxArchived(rx: Rx, archived: boolean): Promise<void> {
 }
 export async function deleteRx(rx: Rx): Promise<void> {
   if (rx.code && isCloud()) {
-    await cloud.removeRx(rx.code);
+    await cloud.removeRx(rx.code, (user as AppUser).uid);
     return;
   }
   writeLocalRx(localRxList().filter((x) => x.localId !== rx.localId));
