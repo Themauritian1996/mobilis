@@ -60,22 +60,28 @@ for (const from of [11400, 13200]) {
 
 // ---------- 2. Cas fabriqués ----------
 // Main minimale : poignet, tête du 3e métacarpien (paume = 1), bouts des doigts à la distance `open` du poignet, bout du pouce
-// à la distance `pinch` de l'index. Seuls ces points servent aux mesures hPinch / hClose.
-function hand(pinch, open, noise = 0) {
+// à la distance `pinch` du doigt `finger` (0 = index … 3 = auriculaire). Seuls ces points servent aux mesures hPinch / hClose.
+// v2.0.2 : une opposition valide touche des doigts SUCCESSIFS (jamais deux fois de suite le même doigt) — synth() fait
+// donc toucher index → majeur → annulaire → auriculaire → annulaire… comme le patient de la vraie main enregistrée.
+function hand(pinch, open, noise = 0, finger = 0) {
   const h = Array.from({ length: 21 }, () => ({ x: 0, y: 0 }));
   const n = () => (noise ? (rnd() - 0.5) * 2 * noise : 0);
   h[9] = { x: 0, y: -100 };
   [8, 12, 16, 20].forEach((k, i) => { const x = -30 + 20 * i; h[k] = { x: x + n(), y: -Math.sqrt(Math.max(0, (open * 100) ** 2 - x * x)) + n() }; });
-  h[4] = { x: h[8].x - pinch * 100 + n(), y: h[8].y + n() };
+  const tip = h[[8, 12, 16, 20][finger]];
+  h[4] = { x: tip.x + n(), y: tip.y + pinch * 100 + n() }; // sous la pulpe : le doigt visé reste le plus proche
   return h;
 }
+const ORDER = [0, 1, 2, 3, 2, 1];
 let seed = 11; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
 /** segs : [durée s, pincement, ouverture] ; passage linéaire d'une étape à la suivante en `ramp` s. */
 function synth(id, segs, { hz = 15, noise = 0, ramp = 0.25 } = {}) {
-  const tr = new Tracker(EXERCISES[id], 'hand'); let t = 0, cur = segs[0];
+  const tr = new Tracker(EXERCISES[id], 'hand'); let t = 0, cur = segs[0], c = 0;
   for (const sg of segs) {
+    if (sg[1] < 0.5 && cur[1] >= 0.5) c++; // nouveau contact : doigt suivant
+    const finger = ORDER[c % ORDER.length];
     const n = Math.round(sg[0] * hz), nr = Math.max(1, Math.round(ramp * hz));
-    for (let i = 0; i < n; i++) { t += 1000 / hz; const k = Math.min(1, (i + 1) / nr); tr.update({ hand: hand(cur[1] + (sg[1] - cur[1]) * k, cur[2] + (sg[2] - cur[2]) * k, noise) }, t); }
+    for (let i = 0; i < n; i++) { t += 1000 / hz; const k = Math.min(1, (i + 1) / nr); tr.update({ hand: hand(cur[1] + (sg[1] - cur[1]) * k, cur[2] + (sg[2] - cur[2]) * k, noise, finger) }, t); }
     cur = sg;
   }
   return tr;
