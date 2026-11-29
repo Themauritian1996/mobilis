@@ -7,11 +7,10 @@
 // d'épaule, rotation cervicale). Ce n'est pas un goniomètre : sert à suivre l'évolution d'un même patient, avec la même installation.
 import { t, tp, locale } from '../../../www/js/i18n.js';
 import { tr } from '../components/l10n.ts';
-import { measure, planeRatio, jointIdx } from '../../../www/js/data/romtests.js';
+import { jointIdx } from '../../../www/js/data/romtests.js';
 import type * as Coach from '../../../www/js/coach.js';
 import * as store from '../../../www/js/store.js';
 import { loadPose, drawSkeleton, SegmentCalibrator } from '../../../www/js/pose.js';
-import { trueLengths } from '../../vision/out-of-plane.ts';
 import { loadHands, detectHands, pickHand, drawHand } from '../../../www/js/hand.js';
 import {
   canvasSize,
@@ -44,6 +43,7 @@ import {
   Voicer,
   bestTrial,
   checkStart,
+  measureFrame,
   confLabel,
   confidence,
   CONF_MIN,
@@ -1378,17 +1378,7 @@ export async function viewRom(
     }
     if (lm && !gd.jumped) segCal.add(lm, V.fw, V.fh);
     if (S.stage !== 'measure' || gd.jumped || !S.det) return;
-    const seg = lm && segCal.ready ? trueLengths(lm, V.fw, V.fh, segCal.ratios()) : null;
-    const f = lm ? { lm, w: V.fw, h: V.fh, world, seg, hand: hand ? { lm: hand.lm, world: hand.world } : null } : null;
-    const r = f
-      ? (
-          measure as (
-            id: string,
-            fr: unknown,
-            sd: string | null,
-          ) => { deg: number; vis: number; q?: number; draw?: ArcDraw; outOfPlane?: boolean } | null
-        )(T.id ?? '', f, sd)
-      : null;
+    const { r, ratio } = measureFrame(T, sd, lm, V.fw, V.fh, world, segCal, hand);
     // segment trop incliné hors du plan de la caméra : consigne (la confiance de la mesure est déjà réduite)
     if (r?.outOfPlane) {
       const k = T.view === 'side' ? 'pl_turnSide' : 'turnFront';
@@ -1400,7 +1390,7 @@ export async function viewRom(
       $('#rdeg').textContent = '–';
       return;
     }
-    const st = S.det.push({ t: now, deg: r.deg, vis: r.vis, ratio: planeRatio(lm, V.fw, V.fh), q: r.q ?? 1 });
+    const st = S.det.push({ t: now, deg: r.deg, vis: r.vis, ratio, q: r.q ?? 1 });
     S.cur = r.deg;
     S.holding = st.state === 'holding';
     const trig = S.mon?.push({ now, deg: r.deg, vis: r.vis, outOfPlane: !!r.outOfPlane, state: st.state }) ?? null;
