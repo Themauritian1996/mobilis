@@ -64,7 +64,6 @@ for (const id of ['ecc_wrist_ext', 'thumb_opp', 'pron_sup']) {
   for (let i = 0; i < 400; i++) { t += 33; tr.update({ hand: handLm(ex.fig, ex.fig.frames[0]) }, t); }
   if (tr.reps) bad.push({ id: id + ' (immobile)' });
 }
-console.log(JSON.stringify(cases.filter((c) => c.reps !== 5)));
 console.log(bad.length ? `À revoir : ${bad.map((b) => b.id).join(', ')}` : 'Main : tous les exercices comptent 5/5');
 if (bad.length) process.exit(1);
 

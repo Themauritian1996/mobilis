@@ -193,6 +193,8 @@ export interface GuardSpec {
   readonly m: string;
   readonly min?: number;
   readonly max?: number;
+  /** Consigne affichée quand la condition n'est pas respectée. */
+  readonly cue?: string;
 }
 
 /** Suivi caméra d'un exercice dans un plan (voir domains/rehab/data : TrackPlane). */
@@ -778,6 +780,9 @@ export class Tracker {
   holdBad = 0;
   lastRepT = -1e9;
   issuesNow: string[] = [];
+  ckRest: Record<string, number> = {};
+  badPostureT = -1e9;
+  restBad: Record<string, number> = {};
 
   constructor(
     ex: TrackedExercise,
@@ -1019,6 +1024,9 @@ export class Tracker {
     const s = this.spec;
     if (!this.side) this.side = this.forceSide || (p.hand ? 'R' : visibleSide(p));
 
+    // Forme du mouvement comparée à la démonstration : suivie dès la première image (2 s d'observation avant de conclure)
+    if (this.mm && !p.hand) this.mm.update(p, t, { progressing: this.state === 'moving' || t - this.lastRepT < 10000 });
+
     // Calibration : ~0,6 s immobile en position de départ.
     // Fenêtres mesurées en TEMPS (et non en nombre d'images) : même comportement à 30 images/s (ordinateur) qu'à 10–18
     // analyses/s (téléphone) — avant, 18 images à 10/s faisaient attendre 1,8 s et l'arrêt entre deux répétitions n'était plus vu.
@@ -1155,6 +1163,7 @@ export class Tracker {
     for (const ck of s.checks || []) {
       let m = metric(ck.m, p, s.both && ck.m === 'kneeValgus' ? null : sideNow);
       if (ck.rel) m -= base.checks[ck.m] ?? 0;
+      const signed = m;
       if (ck.abs) m = Math.abs(m);
       // médiane glissante (5 images) : un point qui saute une image ne déclenche pas de faute
       const hist = (this.ckHist[ck.cue + ck.m] = (this.ckHist[ck.cue + ck.m] || [])
@@ -1163,6 +1172,8 @@ export class Tracker {
       if (hist.length) m = hist.slice().sort((x, y) => x - y)[hist.length >> 1] as number;
       const bad = (!isNil(ck.max) && m > ck.max) || (!isNil(ck.min) && m < ck.min);
       const active = this.mode === 'hold' || this.state !== 'rest';
+      // compensation majeure (contrôle avec limite `reject`) tenue ≥ 0,35 s pendant le repos qui précède la répétition
+      if (!isNil(ck.reject) && this.state === 'rest' && bad) this.restBad[ck.cue] = (this.restBad[ck.cue] ?? 0) + dt;
       checksNow.push({
         cue: ck.cue,
         metric: ck.m,
@@ -1190,6 +1201,16 @@ export class Tracker {
       // compensation qui change la nature du mouvement : la répétition ne comptera pas
       const rj = ck.reject ?? (ck.rel && !isNil(ck.max) ? 2 * ck.max : undefined);
       if (!isNil(rj) && (!isNil(ck.max) ? m > rj : m < rj)) rejectNow.push(ck.cue);
+      // segment qui doit rester immobile (contrôle relatif) : son déplacement PENDANT la répétition, mesuré depuis la
+      // dernière position de repos (la référence de départ peut avoir été reprise dans une autre posture)
+      if (ck.rel && !isNil(ck.max) && Number.isFinite(signed)) {
+        const key = ck.cue + ck.m;
+        if (this.state === 'rest') this.ckRest[key] = signed;
+        else if (!isNil(this.ckRest[key])) {
+          const dev = signed - (this.ckRest[key] as number);
+          if ((ck.abs ? Math.abs(dev) : dev) > (rj ?? 2 * ck.max)) rejectNow.push(ck.cue);
+        }
+      }
     }
     for (const f of faults) {
       this.repFaults.add(f);
@@ -1198,10 +1219,7 @@ export class Tracker {
     this.lastChecks = checksNow;
     // Cinématique de l'exercice sur cette image : orientation, mesure fiable, compensations, forme du mouvement
     const issues = [...this.frameIssues(p, sideNow), ...rejectNow];
-    if (this.mm && !p.hand) {
-      const ms = this.mm.update(p, t, { progressing: this.state === 'moving' || t - this.lastRepT < 10000 });
-      if (ms.status === 'wrong') issues.push('wrongMove');
-    }
+    if (this.mm && !p.hand && this.mm.state.status === 'wrong') issues.push('wrongMove');
     this.issuesNow = [...new Set(issues)];
 
     if (this.mode === 'hold') {
@@ -1249,8 +1267,12 @@ export class Tracker {
     const P = this.p,
       holdTop = s.holdTop || 0;
     if (s.rel && this.state === 'rest') {
+      // jamais de nouveau « zéro » pris dans une posture hors critères (genoux pliés, tronc penché, main tournée…) :
+      // sinon le retour à la bonne posture serait compté comme une répétition. La posture doit être conforme pendant
+      // toute la 1,5 s (une posture fautive remet l'attente à zéro).
+      if (this.issuesNow.length) this.badPostureT = t;
       if (P < -0.35) {
-        this.lowT = this.lowT || t;
+        this.lowT = Math.max(this.lowT || t, this.badPostureT);
         if (t - this.lowT > 1500) {
           base[sideNow] =
             base[sideNow] + pr * (s.absRel ? Math.abs(s.delta as number) : (s.delta as number)) * this.rom;
@@ -1270,7 +1292,7 @@ export class Tracker {
           this.lowAcc = this.lowAcc + dt * 1000;
           this.lowQ = Math.min(this.lowQ ?? 0, q);
         }
-        if (this.lowAcc > 1500) {
+        if (this.lowAcc > 1500 && t - this.badPostureT > 1500) {
           const lowQ = this.lowQ ?? 0;
           base[sideNow] = base[sideNow] + lowQ * (s.delta as number) * this.rom;
           if (cur3) this.base3 = cur3;
@@ -1318,6 +1340,9 @@ export class Tracker {
       this.rv = {};
       this.rvT = 0;
       this.hPeak = null;
+      // répétition qui part d'une posture fautive (ex. genoux pliés avant la montée sur pointes) : la faute est retenue
+      for (const [cue, sec] of Object.entries(this.restBad)) if (sec >= 0.35) this.repFaults.add(cue);
+      this.restBad = {};
     }
     if (this.state === 'rest' && this.hb && p.hand && P <= p0 + 0.1 * span0) {
       // main au repos : la référence suit lentement la posture (dérive au fil de la série), jamais pendant un mouvement
@@ -1412,7 +1437,12 @@ export class Tracker {
           !guarded && this.peak >= this.pMin && this.highMs >= 150 && dur >= 0.6 && t - this.moveStart >= 450;
         // mouvement assez ample, mais hors de la cinématique de l'exercice : consigne précise, pas de répétition
         const why = ample ? this.verdict(dur, t) : [];
-        if (why.length) this.reject(why, dur);
+        if (why.length) {
+          this.reject(why, dur);
+          // mouvement rejeté avant le retour au départ (ex. trop long) : la suite de ce même mouvement n'est pas une
+          // nouvelle répétition (il faut repasser près du départ, ou repartir nettement : voir « floor »)
+          if (P >= endT) this.floor = Math.min(this.floor ?? P, P);
+        }
         this.rv = {};
         this.rvT = 0;
         this.hPeak = null;
