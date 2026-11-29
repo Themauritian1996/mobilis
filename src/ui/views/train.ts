@@ -1763,6 +1763,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     const pl = planeFor(setIdx());
     const recentFaults = new Map<string, number>();
     T.recentFaults = recentFaults;
+    T.aiNotes = []; // jamais de remarque d'une série précédente (même si son bilan n'a pas été affiché)
     T.mm = null; // celui du Tracker (voir mkTracker)
     T.mvKey = null;
     T.mvLastT = 0;

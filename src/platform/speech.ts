@@ -209,7 +209,12 @@ export const cueAllowed = (key: string, level: string = settings().cueLevel, rej
   rejection || level !== 'essential' || !NON_ESSENTIAL_CUES.has(key);
 export function cue(key: string, opts: { rejection?: boolean } = {}): boolean {
   const now = Date.now();
-  if (liveTalking) return false;
+  // Priorité aux consignes locales de rejet : elles coupent la parole du coach IA (jamais deux voix à la fois)
+  if (liveTalking) {
+    if (!opts.rejection) return false;
+    stopAll({ fade: true, kind: 'live' });
+    liveTalking = false;
+  }
   if (!cueAllowed(key, settings().cueLevel, !!opts.rejection)) return false;
   const gap = settings().cueLevel === 'essential' ? 9000 : 5000;
   if (now - lastAny < 2200 || now - (lastSaid[key] || 0) < gap) return false;

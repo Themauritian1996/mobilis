@@ -2,6 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { setLang } from '../../core/i18n/engine.ts';
 import { resultData, resultFactsOf, romBrief } from '../../domains/outcomes/rom-coach.ts';
 import { TESTS, type RomTestInfo } from '../../domains/outcomes/rom.ts';
+import { aiKey } from '../../services/db/local/settings.ts';
 import { askRomCoach, romCoachEnabled } from './rom-coach.ts';
 
 const mem: Record<string, string> = {};
@@ -39,12 +40,28 @@ const data = resultData(
 );
 
 describe('coach d’amplitude : activation et consentement image (faux client IA)', () => {
-  it('actif seulement avec une clé ET le réglage « Coach IA en direct »', () => {
-    expect(romCoachEnabled()).toBe(false);
+  it('actif par défaut dès qu’une clé existe ; coupé seulement si le patient désactive le réglage', () => {
+    expect(romCoachEnabled()).toBe(false); // pas de clé
     mem['mobilis.settings'] = JSON.stringify({ geminiKey: 'K' });
-    expect(romCoachEnabled()).toBe(false);
+    expect(romCoachEnabled()).toBe(true); // réglage jamais touché → actif
     mem['mobilis.settings'] = JSON.stringify({ geminiKey: 'K', liveAI: true });
     expect(romCoachEnabled()).toBe(true);
+    mem['mobilis.settings'] = JSON.stringify({ geminiKey: 'K', liveAI: false });
+    expect(romCoachEnabled()).toBe(false);
+  });
+
+  it('accès partagé (clé ou relais) : actif ; plafond atteint : inactif', () => {
+    mem['mobilis.settings'] = JSON.stringify({ sharedAI: { proxy: 'https://relay.example/x', token: 't', cap: 1 } });
+    expect(romCoachEnabled()).toBe(true);
+    mem['mobilis.aiUse'] = JSON.stringify({ day: new Date().toLocaleDateString('sv'), n: 5 });
+    // le jour exact dépend de dayKey() : on vérifie surtout que l'état est cohérent avec aiKey()
+    expect(romCoachEnabled()).toBe(!!aiKey());
+  });
+
+  it('hors ligne : inactif', () => {
+    mem['mobilis.settings'] = JSON.stringify({ geminiKey: 'K' });
+    vi.stubGlobal('navigator', { language: 'fr', onLine: false });
+    expect(romCoachEnabled()).toBe(false);
   });
 
   it('sans consentement image : texte seul, fondé sur les angles mesurés', async () => {

@@ -88,4 +88,88 @@ describe('coach en direct', () => {
     coach.stop();
     expect(states.at(-1)).toBe('off');
   });
+
+  describe('synchronisation avec la série (faux WebSocket)', () => {
+    const open = async (state: { paused?: boolean } = {}) => {
+      mem['mobilis.settings'] = JSON.stringify({ geminiKey: 'K' });
+      const texts: unknown[] = [];
+      const coach = startLiveCoach({
+        context: { exercise: 'Squat', condition: 'genou', target: 10, painLimit: 4, steps: ['a'], keys: ['b'] },
+        getState: () => ({ reps: 2, target: 10, tracked: true, faults: [], ...state }),
+        onText: (t, f) => texts.push([t, f]),
+        onState: () => undefined,
+      });
+      const sock = FakeSocket.last as FakeSocket;
+      sock.onopen?.();
+      await sock.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+      const checks = () =>
+        sock.sent
+          .map((x) => JSON.parse(x))
+          .filter((m) => m.realtimeInput?.text)
+          .map((m) => m.realtimeInput.text as string);
+      return { coach, sock, checks, texts };
+    };
+
+    it('démarre après la mise en place : premier CHECK ~2,5 s après setupComplete, pas avant', async () => {
+      const { checks, coach } = await open();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(checks()).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(checks()).toHaveLength(1);
+      coach.stop();
+    });
+
+    it('reçoit chaque verdict (valide, partielle, rejetée) avec le décompte local', async () => {
+      const { coach, checks } = await open();
+      await vi.advanceTimersByTimeAsync(3000);
+      coach.repVerdict({ n: 1, status: 'valid', romPct: 95 });
+      await vi.advanceTimersByTimeAsync(9000);
+      coach.repVerdict({ n: 2, status: 'partial', romPct: 60, reason: 'range reached 60% of target' });
+      await vi.advanceTimersByTimeAsync(4000);
+      coach.repVerdict({ n: 3, status: 'rejected', reason: 'too fast' });
+      await vi.advanceTimersByTimeAsync(4000);
+      const all = checks().join('\n');
+      expect(all).toContain('local counter: VALID');
+      expect(all).toContain('local counter: PARTIAL');
+      expect(all).toContain('local counter: REJECTED, too fast');
+      expect(checks().at(-1)).toContain('Local counter: 1 valid, 1 partial, 1 rejected');
+      expect(checks().at(-1)).toContain('Do NOT praise it');
+      coach.stop();
+    });
+
+    it('en pause : aucun CHECK ; après stop : aucun évènement ni texte', async () => {
+      const paused = await open({ paused: true });
+      paused.coach.event('fault', { fault: 'trunk' });
+      await vi.advanceTimersByTimeAsync(12000);
+      expect(paused.checks()).toHaveLength(0);
+      paused.coach.stop();
+    });
+
+    it('après la fin de série (stop) : plus aucune parole, plus de CHECK', async () => {
+      const { coach, sock, checks, texts } = await open();
+      await vi.advanceTimersByTimeAsync(3000);
+      const n = checks().length;
+      coach.stop();
+      coach.repVerdict({ n: 5, status: 'rejected' });
+      await vi.advanceTimersByTimeAsync(15000);
+      await sock.onmessage?.({
+        data: JSON.stringify({ serverContent: { outputTranscription: { text: 'Tard' }, turnComplete: true } }),
+      });
+      expect(checks()).toHaveLength(n);
+      expect(texts.some((x) => (x as unknown[])[0] === 'Tard')).toBe(false);
+    });
+
+    it('un verdict négatif coupe la parole en cours et le CHECK suivant le contient', async () => {
+      const { coach, sock, checks, texts } = await open();
+      await vi.advanceTimersByTimeAsync(3000);
+      await sock.onmessage?.({
+        data: JSON.stringify({ serverContent: { outputTranscription: { text: 'Bravo' } } }),
+      });
+      coach.repVerdict({ n: 1, status: 'rejected', reason: 'too fast' });
+      expect(texts.at(-1)).toEqual(['', 'drop']);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(checks().at(-1)).toContain('REJECTED');
+      coach.stop();
+    });
+  });
 });
