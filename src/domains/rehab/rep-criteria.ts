@@ -69,7 +69,7 @@ export function repCriteria(id: string): RepCriteria | null {
       out.push(`poignet droit : axe de la main qui pivote ≤ ${v.swingMax}° (« rotateOnly »)`);
     if (v.wristMoveMax !== undefined)
       out.push(
-        `poignet immobile dans l’image : déplacement ≤ ${v.wristMoveMax} × taille de la main (« forearmStill »)`,
+        `poignet immobile dans l’image pendant la répétition (depuis le repos qui la précède) : déplacement ≤ ${v.wristMoveMax} × taille de la main (« forearmStill »)`,
       );
     if (v.closeMax !== undefined)
       out.push(
@@ -80,6 +80,10 @@ export function repCriteria(id: string): RepCriteria | null {
         `tous les doigts se ferment : chacun ≥ ${Math.round(v.evenMin * 100)} % de la fermeture moyenne (« allFingers »)`,
       );
     if (v.turnMax !== undefined) out.push(`paume qui pivote ≤ ${v.turnMax}° (« palmToCam »)`);
+    if (v.facingMin !== undefined)
+      out.push(
+        'main retournée (dos ↔ paume, décidé en 2D, ≥ 0,3 s) : non comptée (« palmToCam ») ; images à chiralité inversée ignorées',
+      );
     if (v.axisCamMin !== undefined)
       out.push(
         `orientation : axe du mouvement à ≤ ${Math.round((Math.acos(v.axisCamMin) * 180) / Math.PI)}° de l’axe de la caméra (« ${kind === 'pronSup' ? 'fistToCam' : kind === 'wristDev' ? 'handFlatToCam' : 'handSideOn'} »)`,

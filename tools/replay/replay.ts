@@ -229,6 +229,8 @@ function replayTrain(id: string): void {
   const gate = new Map<string, number>();
   const bump = (k: string): void => void gate.set(k, (gate.get(k) ?? 0) + 1);
   let firstCalibT: number | null = null;
+  let lastPlace = '';
+  let lastPlaceT = -1e9;
 
   const report = (st: TrackStatus, now: number, extra = ''): void => {
     analysed++;
@@ -289,12 +291,22 @@ function replayTrain(id: string): void {
         continue;
       }
       wrongHandT = 0;
-      if (!handInFrame(hd.lm, 0.04)) {
+      // (comme train.ts) avant la calibration, le Tracker vérifie lui-même le cadrage (main entière avec marge) ; ensuite,
+      // les images où la main sort de l'image ne sont pas analysées
+      if (tr.calibrated && !handInFrame(hd.lm, 0.04)) {
         skippedGate++;
         bump('main-hors-image(>4%)');
         continue;
       }
-      const st = tr.update({ hand: handPx(hd.lm, FW, FH), hand3: hd.world || null }, now);
+      const st = tr.update(
+        { hand: handPx(hd.lm, FW, FH), hand3: hd.world || null, view: { w: FW, h: FH }, label: hd.label },
+        now,
+      );
+      if (st.place && (st.place !== lastPlace || now - lastPlaceT > 4000)) {
+        lastPlace = st.place;
+        lastPlaceT = now;
+        out(now, 'CUE', `${st.place} (cadrage avant la calibration)`);
+      }
       const gk = st.guard ? (tr.spec.guard?.cue ?? 'guard') : undefined;
       if (gk && (st.phase === 'calibrating' || now - lastWarn > 6000)) {
         if (now - lastWarn > 6000) lastWarn = now;

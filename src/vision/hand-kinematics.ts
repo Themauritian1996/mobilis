@@ -34,8 +34,8 @@ const pt = (h: readonly HP[], k: number): HP => h[k] as HP;
 const d2 = (a: HP, b: HP): number => Math.hypot(a.x - b.x, a.y - b.y);
 const d3 = (a: HP, b: HP): number => Math.hypot(a.x - b.x, a.y - b.y, (a.z ?? 0) - (b.z ?? 0));
 
-/** Repère orthonormé de la main. `ok` = false quand la ligne des jointures est trop courte en 3D (< 40 % de la paume :
- *  points dégénérés, la normale à la paume n'est pas fiable). */
+/** Repère orthonormé de la main. `ok` = false quand la ligne des jointures est trop courte en 3D (< 50 % de la paume ;
+ *  main réelle ≈ 70–80 %) : profondeur écrasée par le modèle (fréquent de profil), la normale à la paume n'est pas fiable. */
 export interface HandFrame3 {
   u: V3;
   n: V3;
@@ -49,7 +49,7 @@ export function handFrame3(h3: readonly HP[]): HandFrame3 {
   const u = unit(a);
   const n = unit(cross(u, k));
   const w = cross(n, u);
-  return { u, n, w, ok: len(a) > 0 && len(k) >= 0.4 * len(a) && len(cross(u, k)) > 1e-9 };
+  return { u, n, w, ok: len(a) > 0 && len(k) >= 0.5 * len(a) && len(cross(u, k)) > 1e-9 };
 }
 
 /** Repère reconstruit à partir d'un axe long `u` et d'une direction radio-ulnaire approchée `w` (moyennes lissées). */
@@ -99,6 +99,43 @@ export const handSize2D = (h: readonly HP[]): number => Math.max(d2(pt(h, 0), pt
 
 /** Rapport largeur des jointures / longueur de la paume dans l'image (≈ 0,7–0,8 paume face à la caméra, ≈ 0 de profil). */
 export const knuckleRatio2D = (h: readonly HP[]): number => d2(pt(h, 5), pt(h, 17)) / (d2(pt(h, 0), pt(h, 9)) || 1);
+
+/** Face de la main vue dans l'image : sinus (signé) de l'angle entre l'axe de la main (0 → 9) et la ligne des jointures
+ *  (5 → 17), en 2D. Main droite paume face à la caméra, doigts vers le haut : ≈ −1 ; dos de la main : ≈ +1 (signes
+ *  inversés pour une main gauche, et pour une image en miroir). Ne dépend ni de la profondeur estimée ni de l'étiquette
+ *  gauche / droite du modèle ; ≈ 0 quand la main est vue de profil (direction de la ligne des jointures alors bruitée). */
+export function palmSide2D(h: readonly HP[]): number {
+  const u = v(pt(h, 0), pt(h, 9)),
+    k = v(pt(h, 5), pt(h, 17));
+  const d = Math.hypot(u.x, u.y) * Math.hypot(k.x, k.y);
+  return d > 0 ? (u.x * k.y - u.y * k.x) / d : 0;
+}
+
+/** Cadrage de la main dans l'image analysée (points en pixels, image `w` × `h`) : clé de consigne, ou null si la main
+ *  entière (poignet et bouts des doigts) est dans l'image avec une marge `margin` (fraction de l'image).
+ *  « pl_handFarther » = main trop grande (> `maxSize` de l'image) ; « handInView » = main coupée par un bord. */
+export function handFraming(
+  h: readonly HP[],
+  w: number,
+  hh: number,
+  margin = 0.03,
+  maxSize = 0.75,
+): 'pl_handFarther' | 'handInView' | null {
+  if (!(w > 0 && hh > 0) || h.length < 21) return null;
+  let x0 = Infinity,
+    y0 = Infinity,
+    x1 = -Infinity,
+    y1 = -Infinity;
+  for (const p of h) {
+    x0 = Math.min(x0, p.x / w);
+    x1 = Math.max(x1, p.x / w);
+    y0 = Math.min(y0, p.y / hh);
+    y1 = Math.max(y1, p.y / hh);
+  }
+  if (Math.max(x1 - x0, y1 - y0) > maxSize) return 'pl_handFarther';
+  if (x0 < margin || y0 < margin || x1 > 1 - margin || y1 > 1 - margin) return 'handInView';
+  return null;
+}
 
 /** Bouts des doigts : index, majeur, annulaire, auriculaire. */
 export const TIPS = [8, 12, 16, 20] as const;

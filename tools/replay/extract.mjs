@@ -2,7 +2,7 @@
 // Extraction de repères (Pose + Hands) depuis une vidéo .mp4 : outil de DÉBOGAGE hors ligne, jamais livré dans l'app.
 //
 // Usage : node tools/replay/extract.mjs <video.mp4> [--out fichier.landmarks.json] [--crop x,y,w,h] [--mirror]
-//           [--max-fps 25] [--hands 2] [--no-pose] [--no-hands] [--limit N] [--keep-frames]
+//           [--max-fps 25] [--hands 2] [--no-pose] [--no-hands] [--limit N] [--keep-frames] [--min-conf 0.5]
 //
 // - Les images sont extraites avec ffmpeg avec leur horodatage réel (pts, base de temps variable) ; `--max-fps` décime
 //   par horodatage (une image est gardée si elle arrive ≥ 1000/max-fps ms après la dernière gardée ; 0 = toutes).
@@ -51,6 +51,7 @@ function parseArgs(argv) {
     mirror: false,
     keep: false,
     crop: DEFAULT_CROP,
+    minConf: 0.5,
   };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
@@ -65,6 +66,7 @@ function parseArgs(argv) {
     else if (k === '--no-hands') a.handsOn = false;
     else if (k === '--limit') a.limit = Number(argv[++i]);
     else if (k === '--keep-frames') a.keep = true;
+    else if (k === '--min-conf') a.minConf = Number(argv[++i]);
     else a._.push(k);
   }
   return a;
@@ -170,13 +172,13 @@ async function main() {
   // 3. serveur local + page Chromium
   const mp = (n) => join(ROOT, 'node_modules/@mediapipe', n);
   const page = `<!doctype html><meta charset=utf-8><script src="/pose/pose.js"></script><script src="/hands/hands.js"></script><body><canvas id=c></canvas><script>
-const cfg = ${JSON.stringify({ hands: a.hands, pose: a.pose, handsOn: a.handsOn })};
+const cfg = ${JSON.stringify({ hands: a.hands, pose: a.pose, handsOn: a.handsOn, minConf: a.minConf })};
 let poseRes = null, handRes = null;
 const pose = new Pose({ locateFile: (f) => '/pose/' + f });
 pose.setOptions({ modelComplexity: 1, smoothLandmarks: false, enableSegmentation: false, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
 pose.onResults((r) => { poseRes = r; });
 const hands = new Hands({ locateFile: (f) => '/hands/' + f });
-hands.setOptions({ maxNumHands: cfg.hands, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+hands.setOptions({ maxNumHands: cfg.hands, modelComplexity: 1, minDetectionConfidence: cfg.minConf, minTrackingConfidence: cfg.minConf });
 hands.onResults((r) => { handRes = r; });
 window.ready = (async () => { if (cfg.pose) await pose.initialize(); if (cfg.handsOn) await hands.initialize(); return true; })();
 window.analyse = async (url) => {
@@ -268,7 +270,7 @@ window.analyse = async (url) => {
       'legacy @mediapipe/hands : étiquette pour une image MIROIR (selfie) ; image non retournée → inverser pour obtenir celle de tasks-vision',
     models: {
       pose: '@mediapipe/pose modelComplexity 1',
-      hands: `@mediapipe/hands modelComplexity 1, maxNumHands ${a.hands}`,
+      hands: `@mediapipe/hands modelComplexity 1, maxNumHands ${a.hands}, minConf ${a.minConf}`,
     },
     frames,
   };
