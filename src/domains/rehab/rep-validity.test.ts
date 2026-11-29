@@ -87,17 +87,22 @@ describe('poignet, flexion-extension (famille wristFE : wrist_rom, ecc_wrist_ext
       expect(r.s.reps).toBe(6);
       expect(r.s.invalid).toBe(0);
     });
-    it(`${id} : main qui se ferme (geste de saisie) pendant le mouvement → non comptée`, () => {
-      const r = series(
-        id,
-        'hand',
-        (k) => hand({ view: 'side', curl: mix(curl, 1, k) - 0.15 * (curl > 0.5 ? 1 : 0), flex: mix(-10, 50, k) }),
-        {
+    if (id === 'wrist_rom') {
+      it(`${id} : extension avec ténodèse (doigts qui se plient un peu, passivement) → comptée`, () => {
+        const r = series(id, 'hand', (k) => hand({ view: 'side', curl: mix(0.05, 0.35, k), flex: mix(30, -50, k) }), {
           down: 3,
-        },
-      );
-      expectRejected(r, 'fingersRelax');
-    });
+        });
+        expect(r.s.reps).toBe(6);
+        expect(r.s.invalid).toBe(0);
+      });
+      // (exercices excentriques : l'haltère est tenue, main fermée en permanence → critère non pertinent)
+      it(`${id} : main qui se ferme (geste de saisie) pendant le mouvement → non comptée`, () => {
+        const r = series(id, 'hand', (k) => hand({ view: 'side', curl: mix(curl, 1, k), flex: mix(-10, 50, k) }), {
+          down: 3,
+        });
+        expectRejected(r, 'fingersRelax');
+      });
+    }
     it(`${id} : avant-bras qui tourne (pronation) en même temps → non comptée`, () => {
       const r = series(id, 'hand', (k) => hand({ view: 'side', curl, flex: mix(-10, 45, k), pron: mix(0, 60, k) }), {
         down: 3,

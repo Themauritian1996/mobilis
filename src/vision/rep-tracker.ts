@@ -155,7 +155,9 @@ export const VALID_DEFAULTS: Readonly<Record<HandKind, ValidSpec>> = {
     offAxisMax: 20,
     offAxisShare: 0.7,
     twistMax: 25,
-    closeMax: 0.3,
+    // ténodèse : en extension complète, les doigts détendus se plient passivement (Δ fermeture ≈ 0,2–0,3) ; un geste de
+    // saisie ou un poing ferme la main de 0,6–0,8 paume
+    closeMax: 0.4,
     wristMoveMax: 0.6,
     rollMax2D: 0.35,
     axisCamMin: 0.5,
