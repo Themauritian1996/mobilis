@@ -5,7 +5,7 @@
 //
 // Précision : voir la `note` de chaque test. Ordre de grandeur : ± 5° (coude, genou), ± 8–10° (hanche, poignet), ± 10–15° (rotation externe
 // d'épaule, rotation cervicale). Ce n'est pas un goniomètre : sert à suivre l'évolution d'un même patient, avec la même installation.
-import { t, tp, locale, aiLangInfo } from '../../../www/js/i18n.js';
+import { t, tp, locale } from '../../../www/js/i18n.js';
 import { tr } from '../components/l10n.ts';
 import { measure, planeRatio, jointIdx } from '../../../www/js/data/romtests.js';
 import type * as Coach from '../../../www/js/coach.js';
@@ -67,6 +67,23 @@ import {
   testInfo,
   trend,
 } from '../../domains/outcomes/rom.ts';
+import {
+  type MoveTrigger,
+  MoveMonitor,
+  RomVoiceQueue,
+  allowedNumbers,
+  changeOf,
+  localMoveText,
+  localResultText,
+  moveData,
+  resultData,
+  resultFactsOf,
+  romBrief,
+  startData,
+  startFactsOf,
+  verifyRomText,
+} from '../../domains/outcomes/rom-coach.ts';
+import { askRomCoach, romCoachEnabled } from '../compat/rom-coach.ts';
 import { state, go, profile, updateProfile, syncProgress } from '../app-state.ts';
 import { icon } from '../components/icons.ts';
 import { toast } from '../components/toast.ts';
@@ -416,6 +433,13 @@ interface RomState {
     timer: Timer;
   } | null;
   cd: { a: boolean; b: boolean };
+  /** Dernière pose détectée (image annotée du coach d'amplitude). */
+  lm: readonly LandmarkLike[] | null;
+  /** Moments du mouvement à commenter (coach d'amplitude), réinitialisé à chaque essai. */
+  mon: MoveMonitor | null;
+  mvBusy: boolean;
+  /** Maintien en cours (le décompte local parle : le coach d'amplitude se tait). */
+  holding: boolean;
   onOri?: (e: DeviceOrientationEvent) => void;
   pace?: InstanceType<typeof Pacer>;
 }
@@ -471,16 +495,26 @@ export async function viewRom(
     saved: false,
     start: null,
     cd: { a: false, b: false },
+    lm: null,
+    mon: null,
+    mvBusy: false,
+    holding: false,
   };
   const muted = store.settings().voice === 'off';
   const voicer = new Voicer({ muted });
-  const say = (txt: string | null | undefined, o?: { interrupt?: boolean }): void => {
-    try {
-      if (coach && txt) coach.speak(txt, o);
-    } catch {
-      /* la voix est facultative */
-    }
-  };
+  // UNE seule file de voix : consignes locales (Voicer) et paroles du coach IA d'amplitude passent toutes par elle.
+  const queue = new RomVoiceQueue(voicer, {
+    speak: (txt, o) => {
+      try {
+        if (!coach || !txt) return;
+        if (o.lang === 'ai') coach.speakAI(txt, { interrupt: o.interrupt });
+        else coach.speak(txt, { interrupt: o.interrupt });
+      } catch {
+        /* la voix est facultative */
+      }
+    },
+  });
+  const brief = romBrief(T, sd);
   const big = sideBig(T, sd);
   const root = document.createElement('div');
   root.className = 'train rom';
@@ -519,6 +553,7 @@ export async function viewRom(
     S.closed = true;
     S.active = false;
     S.camGen++;
+    queue.clear();
     cancelAnimationFrame(S.raf);
     clearTimeout(S.place?.timer);
     clearTimeout(S.start?.timer);
@@ -1080,8 +1115,7 @@ export async function viewRom(
     $('.rstart').hidden = true;
     if (!ready) {
       const gt = t('rom_cuGo', { g: goInstr(T, sd) });
-      voicer.mark('go', gt, performance.now());
-      say(gt, { interrupt: true });
+      queue.localMarked('go', gt, performance.now(), { interrupt: true });
     }
     beginTrial();
   }
@@ -1102,12 +1136,8 @@ export async function viewRom(
     if (!A.introSaid) {
       const intro = `${big ? big.text + '. ' : ''}${orient()}`.trim();
       const x = `${intro} ${startInstr(T)}`.trim();
-      if (voicer.offer('intro', x, now)) {
-        A.introSaid = true;
-        say(x, { interrupt: true });
-      }
-    } else if (cue.say && voicer.offer(cue.key, cue.say, now)) {
-      say(cue.say, { interrupt: true });
+      if (queue.local('intro', x, now, { interrupt: true })) A.introSaid = true;
+    } else if (cue.say && queue.local(cue.key, cue.say, now, { interrupt: true })) {
       if (cue.key === 'go') {
         endStart(true);
         return;
@@ -1118,9 +1148,7 @@ export async function viewRom(
       return;
     }
     if (
-      store.aiKey() &&
-      store.imageConsent() &&
-      navigator.onLine !== false &&
+      romCoachEnabled() &&
       !A.aiBusy &&
       A.aiN < 3 &&
       !r.ready &&
@@ -1158,39 +1186,83 @@ export async function viewRom(
       return null;
     }
   }
+  // Coach IA d'amplitude, position de départ : mesures locales (+ image annotée SEULEMENT avec le consentement image)
+  // → 1 à 2 phrases courtes, affichées et dites par la file de voix unique (jamais par-dessus une consigne locale).
   async function startAdvice(chk: StartCheck, s: StartSample | null): Promise<void> {
     const A = S.start;
     if (!coach || !A) return;
     A.aiBusy = true;
     A.aiN++;
     try {
-      const img = annotated(A.lm);
-      if (!img) return;
-      const lab = aiLangInfo()?.label;
-      const sys = `You guide a patient into the correct STARTING position before a camera range-of-motion measurement. Answer in ${lab}, informal register (in French use "tu"), maximum 2 short spoken sentences, no greeting, no markdown. The image is the raw camera view, NOT mirrored: the patient's right side appears on the left of the image when they face the camera. Talk only about the starting posture and which side faces the phone. Never contradict the local measurements given.`;
-      const text =
-        `Test: ${T.name.en}${sd ? `, patient's ${sd === 'R' ? 'RIGHT' : 'LEFT'} side` : ''}. Wanted view: ${T.view === 'side' ? 'side-on (profile)' : 'facing the phone'}. Wanted start position: ${T.start?.instr.en}\n` +
-        `Local measurements (reliable): issues=[${chk.issues.join(', ') || 'none'}]; start value=${s && s.deg !== null && Number.isFinite(s.deg) ? Math.round(s.deg) : '?'}${T.unit} (accepted ${T.start?.lo} to ${T.start?.hi}); side facing the camera=${chk.near === 'R' ? 'right' : chk.near === 'L' ? 'left' : 'unknown'}; shoulder/trunk ratio=${s && s.ratio !== null ? s.ratio.toFixed(2) : '?'}.`;
-      const r = await coach.gemini({
-        key: store.aiKey(),
-        sys,
-        parts: [{ text }, { inline_data: { mime_type: 'image/jpeg', data: img } }],
-        maxTokens: 90,
-        timeout: 8000,
-      });
+      const img = store.imageConsent() ? annotated(A.lm) : null;
+      const r = verifiedRom(await askRomCoach('start', brief, startData(startFactsOf(chk, s), brief), img), 'start', [
+        Math.round(s?.deg ?? 0),
+        ...(brief.startRange ?? []),
+      ]);
       if (!r || S.stage !== 'start' || S.start !== A) return;
       const el = $('.rstart .place-ai');
       el.textContent = r;
       el.hidden = false;
-      const now = performance.now();
-      if (voicer.idle(now)) {
-        voicer.mark('ai' + A.aiN, r, now);
-        coach.speakAI(r, { interrupt: true });
-      }
+      queue.ai({
+        key: 'ai' + A.aiN,
+        text: r,
+        now: performance.now(),
+        maxAgeMs: 6000,
+        valid: () => S.stage === 'start' && S.start === A,
+        interrupt: true,
+      });
     } catch {
       /* silencieux : les consignes locales continuent */
     } finally {
       A.aiBusy = false;
+    }
+  }
+  // Contrôle local du texte du coach d'amplitude (chiffres, autre test, diagnostic, sens de la comparaison) : null = rejeté
+  function verifiedRom(
+    raw: string,
+    stage: 'start' | 'move' | 'result',
+    allowed: readonly number[],
+    change?: { prev: 'better' | 'worse' | 'same' | null; base: 'better' | 'worse' | 'same' | null },
+  ): string | null {
+    const v = verifyRomText(raw, brief, stage, allowed, change);
+    if (!v.ok) console.warn('rom coach: texte rejeté', v.reasons);
+    return v.ok ? v.text : null;
+  }
+  // Coach IA d'amplitude, pendant le mouvement : le suivi local décide QUAND (vitesse, mouvement qui n'avance pas, visibilité),
+  // le modèle formule ; sans IA, repli sur la consigne locale correspondante.
+  async function moveAdvice(trig: MoveTrigger): Promise<void> {
+    const mon = S.mon;
+    if (!mon || S.mvBusy) return;
+    const stillValid = (): boolean => S.stage === 'measure' && S.mon === mon && !S.holding;
+    const speak = (txt: string, lang: 'app' | 'ai'): void => {
+      showCue(txt, '');
+      queue.ai({ key: 'mv-' + trig, text: txt, now: performance.now(), maxAgeMs: 4000, valid: stillValid, lang });
+    };
+    const local = localMoveText(trig);
+    if (!romCoachEnabled()) {
+      if (local) speak(local, 'app');
+      return;
+    }
+    S.mvBusy = true;
+    try {
+      const facts = mon.facts(trig, S.trials.length + 1, TRIALS);
+      const img = store.imageConsent() ? annotated(S.lm) : null;
+      const raw = await askRomCoach('move', brief, moveData(facts, brief), img);
+      if (!stillValid()) return;
+      const ok = verifiedRom(raw, 'move', [
+        facts.current ?? 0,
+        facts.peak ?? 0,
+        facts.start ?? 0,
+        facts.travel,
+        Math.round(facts.speed),
+        facts.fastLimit,
+      ]);
+      if (ok) speak(ok, 'ai');
+      else if (local) speak(local, 'app');
+    } catch {
+      if (stillValid() && local) speak(local, 'app');
+    } finally {
+      S.mvBusy = false;
     }
   }
 
@@ -1200,6 +1272,8 @@ export async function viewRom(
     S.cur = null;
     S.cd = { a: false, b: false };
     S.det = new HoldDetector({ dir: T.dir ?? 1, minTravel: T.minTravel ?? 15, tol: 3, holdMs: 1500 });
+    S.mon = new MoveMonitor(brief, T.minTravel ?? 15);
+    S.mvBusy = false;
     $('.counter').hidden = false;
     $('[data-r="finish"]').hidden = !S.trials.length;
     $('[data-r="manual"]').hidden = true;
@@ -1233,8 +1307,7 @@ export async function viewRom(
     const spoken =
       (conf >= CONF_MIN ? t('rom_cuNote', { v: spokenVal(res.deg, T) }) : t('rom_lowTrial')) +
       (more ? ' ' + t('rom_cuNext', { n: n + 1, m: TRIALS }) : '');
-    voicer.mark('res' + n, spoken, performance.now());
-    say(spoken, { interrupt: true });
+    queue.localMarked('res' + n, spoken, performance.now(), { interrupt: true });
     setTimeout(
       () =>
         showCue(
@@ -1264,6 +1337,7 @@ export async function viewRom(
       return;
     }
     S.raf = requestAnimationFrame(loop);
+    queue.tick(performance.now()); // parole du coach IA en attente : dite dès que la voix est libre
     if (S.stage === 'result') return;
     const now = performance.now();
     if (!S.pace || !S.pace.due(now) || !grab()) return;
@@ -1284,6 +1358,7 @@ export async function viewRom(
     S.pace.done(now, performance.now());
     const gd = guard.check(lm, now, V.fw / V.fh);
     lm = gd.lm ?? null;
+    S.lm = lm;
     paintFrame();
     if (lm) drawSkeleton(g, project(smooth.apply(lm, now)), V.W, V.H, new Set(), S.mirror, true);
     else smooth.reset();
@@ -1314,7 +1389,7 @@ export async function viewRom(
     if (r?.outOfPlane) {
       const k = T.view === 'side' ? 'pl_turnSide' : 'turnFront';
       showCue(t(k), 'bad');
-      if (voicer.offer('oop', t(k), now)) say(t(k), { interrupt: false });
+      queue.local('oop', t(k), now, { interrupt: false });
     }
     if (!r || !lm) {
       S.det.push({ t: now, deg: NaN, vis: 0 });
@@ -1323,6 +1398,9 @@ export async function viewRom(
     }
     const st = S.det.push({ t: now, deg: r.deg, vis: r.vis, ratio: planeRatio(lm, V.fw, V.fh), q: r.q ?? 1 });
     S.cur = r.deg;
+    S.holding = st.state === 'holding';
+    const trig = S.mon?.push({ now, deg: r.deg, vis: r.vis, outOfPlane: !!r.outOfPlane, state: st.state }) ?? null;
+    if (trig) void moveAdvice(trig);
     drawArc(r.draw, r.deg);
     $('#rdeg').textContent = String(Math.round(r.deg));
     $('#rring').style.strokeDashoffset = String(RING * (1 - (st.progress || 0)));
@@ -1361,14 +1439,16 @@ export async function viewRom(
       )
       .join('');
     if (!best) {
-      say(t('rom_unreliable'), { interrupt: true });
+      queue.localMarked('res-bad', t('rom_unreliable'), performance.now(), { interrupt: true });
       setup(`<div class="rom-res"><h2 style="margin:0 0 6px">${esc(t('rom_unreliable'))}</h2><p class="muted small">${esc(t('rom_unreliableD'))}</p><ul class="rom-trials">${list}</ul>
         <div class="row wrap" style="margin-top:12px"><button class="btn grow" data-r="redo">${esc(t('rom_redo'))}</button><button class="btn ghost grow" data-r="man2">${esc(t('rom_manual'))}</button></div></div>`);
       $('[data-r="redo"]').onclick = redo;
       $('[data-r="man2"]').onclick = showManual;
       return;
     }
-    say(t('rom_cuDone', { v: spokenVal(best.deg, T) }), { interrupt: true });
+    queue.localMarked('res-done', t('rom_cuDone', { v: spokenVal(best.deg, T) }), performance.now(), {
+      interrupt: true,
+    });
     const dir = T.dir || 1;
     const vsBase = prev.baseline !== null ? r1(dir * (best.deg - prev.baseline)) : null;
     const vsPrev = prev.last !== null ? r1(dir * (best.deg - prev.last)) : null;
@@ -1381,11 +1461,59 @@ export async function viewRom(
       <div class="rom-stats"><div><small>${esc(t('rom_normal'))}</small><b>${T.deficit ? '≈ 0' : T.normal.ref}${T.unit === '%' ? ' %' : '°'}</b></div>${pct !== null ? `<div><small>${esc(t('rom_pctNormal'))}</small><b>${pct} %</b></div>` : ''}<div><small>${esc(t('rom_previous'))}</small><b>${fmtVal(prev.last, T)}</b></div><div><small>${esc(t('rom_baseline'))}</small><b>${fmtVal(prev.baseline, T)}</b></div>
         <div><small>${esc(t('rom_vsBaseline'))}</small><b class="${sign(vsBase)}">${fmtGain(vsBase, T)}</b></div>${vsPrev !== null ? `<div><small>${esc(t('rom_vsPrevious'))}</small><b class="${sign(vsPrev)}">${fmtGain(vsPrev, T)}</b></div>` : ''}${oppLast !== null ? `<div><small>${esc(t('rom_otherSide'))}</small><b>${fmtVal(oppLast, T)}</b></div>` : ''}</div>
       <ul class="rom-trials">${list}</ul>
+      <div class="list" id="romcoachbox" hidden style="margin-top:10px"><div class="coach-box"><span class="ai">${icon('spark', 18)}</span><div><b class="small">${esc(t('coachSays'))}</b><p id="romcoach"></p></div></div></div>
       <div class="row wrap" style="margin-top:10px"><button class="btn grow" data-r="save">${icon('check', 18)} ${esc(t('rom_save'))}</button></div>
       <div class="row wrap" style="margin-top:8px"><button class="btn sm ghost grow" data-r="redo">${esc(t('rom_redo'))}</button><button class="btn sm ghost grow" data-r="man2">${esc(t('rom_manual'))}</button></div></div>`);
     $('[data-r="save"]').onclick = () => void save({ deg: best.deg, conf: best.conf, method: 'camera' });
     $('[data-r="redo"]').onclick = redo;
     $('[data-r="man2"]').onclick = showManual;
+    void resultAdvice(best, prev, oppLast);
+  }
+  // Coach IA d'amplitude, résultat : valeur du jour comparée à la mesure précédente, à la première et à la norme (comparaisons
+  // calculées ICI, pas par le modèle) ; texte contrôlé puis dit APRÈS la phrase locale « Mesure terminée… » ; repli local sinon.
+  async function resultAdvice(best: Trial, prev: RomTrend, oppLast: number | null): Promise<void> {
+    if (!romCoachEnabled()) return;
+    const facts = resultFactsOf({
+      brief,
+      value: best.deg,
+      conf: best.conf,
+      confLabel: confLabel(best.conf),
+      method: 'camera',
+      previous: prev.last,
+      baseline: prev.baseline,
+      otherSide: oppLast,
+      trials: S.trials.map((x) => ({ deg: x.deg, conf: x.conf, confLabel: confLabel(x.conf) })),
+    });
+    const show = (txt: string, lang: 'app' | 'ai'): void => {
+      if (S.stage !== 'result' || S.closed) return;
+      const p = $('#romcoach');
+      if (!p) return;
+      p.textContent = txt;
+      $('#romcoachbox').hidden = false;
+      queue.ai({
+        key: 'res-ai',
+        text: txt,
+        now: performance.now(),
+        maxAgeMs: 15000,
+        valid: () => S.stage === 'result' && !S.closed,
+        lang,
+      });
+    };
+    try {
+      const raw = await askRomCoach(
+        'result',
+        brief,
+        resultData(facts, brief),
+        store.imageConsent() ? annotated(S.lm) : null,
+      );
+      const ok = verifiedRom(raw, 'result', allowedNumbers(facts, brief), {
+        prev: changeOf(facts.vsPrevious, brief.unit),
+        base: changeOf(facts.vsBaseline, brief.unit),
+      });
+      show(ok ?? localResultText(facts, brief), ok ? 'ai' : 'app');
+    } catch {
+      show(localResultText(facts, brief), 'app');
+    }
   }
   function redo(): void {
     S.trials = [];
