@@ -519,14 +519,32 @@ export function renderFigure(svg: SVGSVGElement, fig: FigureSpec, opts: RenderOp
   }
 
   const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Le schéma reconstruit son dessin à chaque image : on se limite à ~30 images/s, on ne dessine pas quand il est
+  // masqué (display: none, p. ex. la carte de préparation pendant une série) et la boucle s'arrête d'elle-même quand le
+  // schéma est retiré de la page (avant : une boucle orpheline de plus à chaque série, en concurrence avec l'analyse vidéo).
+  // Le temps de l'animation avance toujours : la boucle reprend au bon endroit, sans saut ni retour en arrière.
+  let drawnTs = 0,
+    visT = 0,
+    visible = true,
+    wasConnected = false;
   function loop(ts: number): void {
     if (stopped) return;
+    if (svg.isConnected) wasConnected = true;
+    else if (wasConnected) {
+      stopped = true;
+      return;
+    }
     if (!prevTs) prevTs = ts;
-    if (!paused) {
-      lastMs += Math.min(100, ts - prevTs) * speed;
+    if (!paused) lastMs += Math.min(100, ts - prevTs) * speed;
+    prevTs = ts;
+    if (ts - visT > (visible ? 500 : 120)) {
+      visT = ts;
+      visible = svg.isConnected && svg.getClientRects().length > 0;
+    }
+    if (!paused && visible && ts - drawnTs >= 31) {
+      drawnTs = ts;
       draw(lastMs);
     }
-    prevTs = ts;
     raf = requestAnimationFrame(loop);
   }
   if (!isNil(opts.at)) {

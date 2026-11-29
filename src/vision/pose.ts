@@ -44,8 +44,28 @@ let landmarker: PoseLandmarkerLike | null = null;
 let lastWorld: readonly V3[] | null = null;
 const noop = (): void => undefined;
 
-export async function loadPose(onStatus: (s: LoadStatus) => void = noop): Promise<PoseLandmarkerLike> {
-  if (landmarker) return landmarker;
+// Chargement unique : la séance précharge le modèle dès l'écran de préparation ; un second appel pendant le chargement
+// attend le même chargement au lieu d'en lancer un deuxième (deux modèles en mémoire, deux fois le travail).
+let loading: Promise<PoseLandmarkerLike> | null = null;
+export function loadPose(onStatus: (s: LoadStatus) => void = noop): Promise<PoseLandmarkerLike> {
+  if (landmarker) {
+    onStatus('ready');
+    return Promise.resolve(landmarker);
+  }
+  if (!loading) {
+    loading = loadPoseOnce(onStatus).catch((e: unknown) => {
+      loading = null;
+      throw e;
+    });
+    return loading;
+  }
+  // chargement déjà lancé ailleurs (préchargement) : cet appelant est aussi prévenu quand c'est prêt
+  return loading.then((l) => {
+    onStatus('ready');
+    return l;
+  });
+}
+async function loadPoseOnce(onStatus: (s: LoadStatus) => void): Promise<PoseLandmarkerLike> {
   onStatus('lib');
   const mp = (await import(/* @vite-ignore */ `${CONFIG.mediapipeBase}/vision_bundle.mjs`)) as MediaPipeModule;
   const fileset = await mp.FilesetResolver.forVisionTasks(`${CONFIG.mediapipeBase}/wasm`);
@@ -78,10 +98,37 @@ export async function loadPose(onStatus: (s: LoadStatus) => void = noop): Promis
   return landmarker as PoseLandmarkerLike;
 }
 
+/** Le modèle est-il chargé (sans le charger) ? */
+export const poseLoaded = (): boolean => landmarker !== null;
+
+// Mode VIDEO de MediaPipe : horodatages strictement croissants, sinon exception (plusieurs écrans / l'échauffement
+// partagent le même modèle).
+let lastTs = 0;
+const monoTs = (ts: number): number => (lastTs = Math.max(ts, lastTs + 1));
+
+let warmed = false;
+/**
+ * Première inférence « à blanc » (compilation des nuanciers WebGL, allocation des tampons) sur une petite image vide :
+ * elle peut bloquer le fil principal plusieurs centaines de ms. On la fait pendant la préparation de la caméra
+ * (indicateur affiché), jamais pendant les premières secondes de la série.
+ */
+export function warmUpPose(): void {
+  if (!landmarker || warmed || typeof document === 'undefined') return;
+  warmed = true;
+  try {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    landmarker.detectForVideo(c, monoTs(performance.now()));
+  } catch {
+    /* échauffement facultatif */
+  }
+}
+
 /** `src` : élément vidéo ou canevas contenant l'image à analyser. */
 export function detect(src: FrameSource, ts: number): NormLandmark[] | null {
   if (!landmarker || (src.readyState !== undefined && src.readyState !== null && src.readyState < 2)) return null;
-  const res = landmarker.detectForVideo(src, ts);
+  const res = landmarker.detectForVideo(src, monoTs(ts));
   const w = res?.worldLandmarks?.[0];
   lastWorld = w && w.length === 33 ? w : null;
   return res && res.landmarks && res.landmarks[0] ? res.landmarks[0] : null;

@@ -18,6 +18,7 @@ import {
   depthFor,
   lastWorldLandmarks,
   SegmentCalibrator,
+  warmUpPose,
 } from '../../../www/js/pose.js';
 import {
   speak,
@@ -38,7 +39,23 @@ import {
 import { startLiveCoach, liveAvailable, liveSocketAvailable, primeAudio } from '../../../www/js/live.js';
 import { isPlaying } from '../../../www/js/audio.js';
 import { createPreciseCoach, fineKind } from '../../../www/js/ai-coach.js';
-import { loadHands, detectHands, pickHand, handPx, drawHand, handInFrame, HandSideVote } from '../../../www/js/hand.js';
+import {
+  loadHands,
+  detectHands,
+  pickHand,
+  handPx,
+  drawHand,
+  handInFrame,
+  HandSideVote,
+  warmUpHands,
+} from '../../../www/js/hand.js';
+import {
+  CameraState,
+  FrameLoop,
+  bottomButtons,
+  showsPreparing,
+  type TrainStep,
+} from '../../platform/camera-session.ts';
 import {
   canvasSize,
   fitRect,
@@ -150,6 +167,14 @@ interface LiveCoach {
   event?: (name: string, data?: unknown) => void;
   review?: (frame: string | null, meas: unknown, recent?: unknown[]) => unknown;
 }
+/** Image clé d'une répétition (copie réduite, sans encodage JPEG : l'encodage se fait une fois, à la fin de la répétition). */
+interface KeyFrame {
+  c: HTMLCanvasElement;
+  hand: Landmarks | null;
+  lm: Landmarks | null;
+  fj: Set<number> | null;
+  value: number | null | undefined;
+}
 type PlaceArgs = NonNullable<Parameters<typeof assessPlacement>[0]>;
 interface Placement {
   on: boolean;
@@ -179,7 +204,6 @@ interface TrainState {
   set: number;
   sets: SetRecord[];
   stream: MediaStream | null;
-  raf: number;
   tracker: TrackerT | null;
   mode: 'camera' | 'guided';
   facing: string;
@@ -219,7 +243,7 @@ interface TrainState {
   recentFaults: Map<string, number> | null;
   mkTracker: (() => TrackerT) | null;
   frame: unknown;
-  kf: string | null;
+  kf: KeyFrame | null;
   kfP: number;
   kfT: number;
   aiNotes: string[];
@@ -283,7 +307,6 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     set: 0,
     sets: [],
     stream: null,
-    raf: 0,
     tracker: null,
     mode: ex.track ? 'camera' : 'guided',
     facing: store.settings().camera,
@@ -363,7 +386,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       <div class="place-btns"><button class="btn sm ghost" data-t="place-ai" hidden>${icon('spark', 14)} ${t('pl_ai')}</button><button class="btn sm ghost" data-t="place-skip">${t('pl_skip')}</button></div></div>
     <div class="center-msg" hidden></div>
     <div class="setup" hidden></div></div>
-    <div class="bottom"><button class="btn ghost" data-t="guided">${t('doGuided')}</button><button class="btn ghost" data-t="pause" hidden>${icon('pause', 18)} ${t('pause')}</button><button class="btn" data-t="end" hidden>${t('endSet')}</button></div>`;
+    <div class="bottom"><button class="btn ghost" data-t="guided">${t('doGuided')}</button><button class="btn ghost" data-t="cancel" hidden>${t('cancel')}</button><button class="btn ghost" data-t="pause" hidden>${icon('pause', 18)} ${t('pause')}</button><button class="btn" data-t="end" hidden>${t('endSet')}</button></div>`;
   document.body.appendChild(root);
   const appEl = document.getElementById('app');
   if (appEl) appEl.innerHTML = '';
@@ -372,6 +395,35 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
   const canvas = $<HTMLCanvasElement>('canvas.overlay');
   const g = canvas.getContext('2d') as CanvasRenderingContext2D;
   mountFigs(root);
+
+  // ---------- Une seule boucle d'images, un état de caméra explicite ----------
+  // Toutes les analyses de l'écran (aperçu pendant le compte à rebours, placement, série, mode guidé avec miroir) passent
+  // par CETTE boucle : changer d'étape remplace la fonction appelée à chaque image, jamais une 2e boucle en parallèle.
+  const loop = new FrameLoop(video);
+  // préparation (indicateur) → prête (première image analysée : l'indicateur disparaît) → en cours (série)
+  const cam = new CameraState((phase) => {
+    if (showsPreparing(phase)) center(`<div><div class="spinner"></div>${t('loadingModel')}</div>`, 'prep');
+    else if ($('.center-msg').dataset['kind'] === 'prep') center('');
+  });
+  function setBottom(step: TrainStep): void {
+    const b = bottomButtons(step, T.mode);
+    $('[data-t="guided"]').hidden = !b.guided;
+    $('[data-t="cancel"]').hidden = !b.cancel;
+    $('[data-t="pause"]').hidden = !b.pause;
+    $('[data-t="end"]').hidden = !b.end;
+  }
+  // Préchargement du modèle dès l'écran de préparation (pendant que le patient lit les consignes) : au démarrage,
+  // il ne reste qu'à ouvrir la caméra. Une seule promesse (loadPose / loadHands ne chargent qu'une fois).
+  let modelP: Promise<unknown> | null = null;
+  const preloadModel = (): Promise<unknown> => {
+    if (!modelP) {
+      modelP = handEx ? loadHands() : loadPose();
+      modelP.catch(() => {
+        modelP = null; // nouvel essai au démarrage (erreur affichée à ce moment-là)
+      });
+    }
+    return modelP;
+  };
 
   // ---------- Image analysée = image affichée ----------
   // L'analyse (MediaPipe) prend 30–80 ms sur un téléphone : si on dessinait le squelette par-dessus la vidéo en direct,
@@ -499,7 +551,8 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       /* déjà relâché */
     }
     T.active = false;
-    cancelAnimationFrame(T.raf);
+    loop.stop();
+    cam.send('stop');
     clearInterval(T.guidedTimer);
     if (T.restTimer) clearInterval(T.restTimer);
     try {
@@ -877,13 +930,26 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
   }
   // Image annotée envoyée à l'IA : vidéo + squelette (articulations fautives en rouge) + angle principal
   const shot = document.createElement('canvas');
-  function annotated(w = 384): string | null {
+  const kfCanvas = document.createElement('canvas');
+  function keyFrame(): KeyFrame | null {
+    if (!V.fw || performance.now() - V.t > 400) return null;
+    const w = 384;
+    kfCanvas.width = w;
+    kfCanvas.height = Math.round((V.fh / V.fw) * w);
+    (kfCanvas.getContext('2d') as CanvasRenderingContext2D).drawImage(frame, 0, 0, w, kfCanvas.height);
+    return { c: kfCanvas, hand: T.lastHand, lm: T.lastLm, fj: T.lastFj, value: T.lastSt?.value };
+  }
+  function annotated(w = 384, kf: KeyFrame | null = null): string | null {
     if (!video.videoWidth) return null;
     // image analysée la plus récente (celle des points) ; à défaut (pas d'analyse en cours) : la vidéo, sans squelette
-    const fresh = V.fw && performance.now() - V.t < 400;
-    const src = fresh ? frame : video;
-    const sw = fresh ? V.fw : video.videoWidth;
-    const sh = fresh ? V.fh : video.videoHeight;
+    const fresh = !!kf || (V.fw && performance.now() - V.t < 400);
+    const src = kf ? kf.c : fresh ? frame : video;
+    const sw = kf ? kf.c.width : fresh ? V.fw : video.videoWidth;
+    const sh = kf ? kf.c.height : fresh ? V.fh : video.videoHeight;
+    const hand = kf ? kf.hand : T.lastHand;
+    const lm = kf ? kf.lm : T.lastLm;
+    const fj = kf ? kf.fj : T.lastFj;
+    const value = kf ? kf.value : T.lastSt?.value;
     shot.width = w;
     shot.height = Math.round((sh / sw) * w);
     const g2 = shot.getContext('2d') as CanvasRenderingContext2D;
@@ -898,15 +964,14 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     if (!fresh) {
       /* points d'une autre image : on ne les dessine pas */
     } else if (handEx || fine === 'hand') {
-      if (T.lastHand) drawHand(g2, T.lastHand, w, shot.height, mirror, { keep: true, bad: !!T.lastFj?.size });
-    } else if (T.lastLm && fine !== 'foot')
-      drawSkeleton(g2, T.lastLm, w, shot.height, T.lastFj || new Set<number>(), mirror, true);
-    if (T.lastSt?.value !== null && T.lastSt?.value !== undefined && T.mode === 'camera') {
+      if (hand) drawHand(g2, hand, w, shot.height, mirror, { keep: true, bad: !!fj?.size });
+    } else if (lm && fine !== 'foot') drawSkeleton(g2, lm, w, shot.height, fj || new Set<number>(), mirror, true);
+    if (value !== null && value !== undefined && T.mode === 'camera') {
       g2.fillStyle = 'rgba(0,0,0,.6)';
       g2.fillRect(0, 0, w, 22);
       g2.fillStyle = '#fff';
       g2.font = '13px sans-serif';
-      g2.fillText(`${ex.track?.planes[planeFor(setIdx())]?.metric}: ${Math.round(T.lastSt.value * 100) / 100}`, 6, 15);
+      g2.fillText(`${ex.track?.planes[planeFor(setIdx())]?.metric}: ${Math.round(value * 100) / 100}`, 6, 15);
     }
     return shot.toDataURL('image/jpeg', 0.7).split(',')[1] ?? null;
   }
@@ -1195,7 +1260,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
 
   // Mode guidé + coach IA : squelette sur le miroir (si le modèle de pose est disponible) pour des images annotées
   async function guidedPose(): Promise<void> {
-    if (T.gpRun) return;
+    if (T.gpRun && loop.running) return; // déjà en cours (une autre étape a pu reprendre la boucle entre-temps)
     if (fine === 'foot') return; // gros plan du pied : le squelette du corps n'a pas de sens
     if (fine === 'hand') return guidedHands();
     T.gpRun = true;
@@ -1211,15 +1276,14 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     let lastTurn = 0;
     const pace = new Pacer(HZ.guided);
     resetTrack();
-    const tick = (): void => {
+    const tick = (now: number): boolean => {
       if (!T.active || T.mode !== 'guided' || !T.stream) {
         T.gpRun = false;
+        loop.stop();
         clearOverlay();
-        return;
+        return false;
       }
-      requestAnimationFrame(tick);
-      const now = performance.now();
-      if (T.paused || !pace.due(now) || !grab(now)) return;
+      if (T.paused || !pace.due(now) || !grab(now)) return false;
       const gd = guard.check(detect(frame, now), now, V.fw / V.fh);
       const lm = gd.lm;
       T.lastLm = lm ?? null;
@@ -1228,7 +1292,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       if (!lm) {
         smooth.reset();
         T.drawn = null;
-        return;
+        return true;
       }
       const p = toPx(lm, V.fw, V.fh);
       if (bodyVisible(p) && !gd.jumped) {
@@ -1247,12 +1311,13 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
         T.drawn = drawSkeleton(g, proj, V.W, V.H, new Set<number>(), isMirror(), true);
         if (T.guides) drawGuides(g, proj, V.W, V.H, T.mm as NonNullable<typeof T.mm>, isMirror());
       }
+      return true;
     };
-    requestAnimationFrame(tick);
+    loop.start(tick); // la boucle d'images de l'écran (jamais une seconde)
   }
   // Mode guidé d'un exercice de la main (ex. glissements tendineux) : squelette de la main sur le miroir et dans les images de l'IA
   async function guidedHands(): Promise<void> {
-    if (T.gpRun) return;
+    if (T.gpRun && loop.running) return; // déjà en cours (une autre étape a pu reprendre la boucle entre-temps)
     T.gpRun = true;
     try {
       await loadHands();
@@ -1262,15 +1327,14 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     }
     const pace = new Pacer(HZ.guided);
     resetTrack();
-    const tick = (): void => {
+    const tick = (now: number): boolean => {
       if (!T.active || T.mode !== 'guided' || !T.stream) {
         T.gpRun = false;
+        loop.stop();
         clearOverlay();
-        return;
+        return false;
       }
-      requestAnimationFrame(tick);
-      const now = performance.now();
-      if (T.paused || !pace.due(now) || !grab(now)) return;
+      if (T.paused || !pace.due(now) || !grab(now)) return false;
       const hd = pickHand(detectHands(frame, now), curSide(), T.handPrev);
       pace.done(now, performance.now());
       T.handPrev = hd;
@@ -1282,8 +1346,9 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
         T.drawn = null;
         if (!hd) smooth.reset();
       }
+      return true;
     };
-    requestAnimationFrame(tick);
+    loop.start(tick); // la boucle d'images de l'écran (jamais une seconde)
   }
   // Retourne true si la voix du coach en direct jouait encore (elle s'éteint en fondu de 60 ms)
   function stopLive(): boolean {
@@ -1340,10 +1405,11 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     sp.textContent = text || '';
     sp.className = kind || '';
   }
-  function center(html?: string): void {
+  function center(html?: string, kind = ''): void {
     const c = $('.center-msg');
     c.hidden = !html;
     c.innerHTML = html || '';
+    c.dataset['kind'] = html ? kind : '';
   }
 
   function setup(): void {
@@ -1357,8 +1423,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       if (c) c.textContent = '0';
       if (r) r.style.strokeDashoffset = String(RING);
     } // affichage seulement : repart à 0 à chaque série
-    $('[data-t="end"]').hidden = true;
-    $('[data-t="pause"]').hidden = true;
+    setBottom('setup');
     $('.counter').hidden = true;
     $('.depth').hidden = true;
     $('.mini-fig').hidden = true;
@@ -1370,7 +1435,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
         ${sideRow()}${eqNote()}${figureBlock(id, { keys: false })}<p class="small muted">${t(pl === 'hand' ? 'setupHandTip' : 'setupTip')}</p>
         ${selfRow('selfViewD')}${liveRow()}
         <button class="btn" data-t="go">${icon('cam', 20)} ${t('camStart')}</button>`;
-      $('[data-t="guided"]').hidden = false;
+      void preloadModel().catch(() => undefined);
     } else {
       s.innerHTML = `<h3>${esc(tr(ex.name))}</h3>${sideRow()}${eqNote()}${figureBlock(id)}
         <ol class="steplist small" style="margin:6px -16px">${trList(ex.steps)
@@ -1378,7 +1443,6 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
           .join('')}</ol>
         ${hasCam() ? selfRow('mirrorD') + liveRow() : ''}
         <button class="btn" data-t="go">${IC['play']?.replace('<svg', '<svg width="18" height="18"')} ${t('start')}</button>`;
-      $('[data-t="guided"]').hidden = true;
     }
     mountFigs(s);
     const sv = s.querySelector<HTMLElement>('[data-t="selfview"]');
@@ -1428,7 +1492,19 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
   $('[data-t="guided"]').onclick = () => {
     T.tok++;
     T.mode = 'guided';
+    loop.stop();
+    cam.send('stop');
     stopCam();
+    setup();
+  };
+  // Annuler pendant l'ouverture de la caméra ou le compte à rebours : retour à l'écran de préparation (caméra gardée ouverte)
+  $('[data-t="cancel"]').onclick = () => {
+    T.tok++;
+    loop.stop();
+    cam.send('stop');
+    clearOverlay();
+    stopSpeech();
+    center('');
     setup();
   };
   $('[data-t="flip"]').onclick = async () => {
@@ -1527,32 +1603,46 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
 
   async function startCamera(): Promise<void> {
     $('.setup').hidden = true;
-    center(`<div><div class="spinner"></div>${t('loadingModel')}</div>`);
+    setBottom('preparing');
     const tok = ++T.tok;
     const gone = (): boolean => T.closed || tok !== T.tok;
+    cam.send('start'); // indicateur « Préparation de la caméra… »
     try {
+      const model = preloadModel(); // déjà en cours (ou fini) depuis l'écran de préparation
       if (!T.stream && !(await openCam())) {
         if (!T.closed && tok === T.tok) {
-          center('');
+          cam.send('fail');
           T.mode = 'guided';
           setup();
         }
         return;
       }
-      await (handEx ? loadHands() : loadPose());
+      await model;
       if (gone()) return;
+      await nextPaint(); // l'indicateur est affiché avant le travail lourd qui suit
+      if (gone()) return;
+      // première inférence (compilation WebGL) maintenant, sous l'indicateur, et pas pendant la série
+      if (handEx) warmUpHands();
+      else warmUpPose();
     } catch (e) {
       if (gone()) return;
       console.error(e);
-      center('');
+      cam.send('fail');
       stopCam();
       toast(e instanceof Error && e.name === 'NotAllowedError' ? t('camDenied') : t('modelErr'), 4500);
       T.mode = 'guided';
       setup();
       return;
     }
+    if (gone()) return;
+    // Aperçu : la même boucle qu'en série (image analysée + squelette, sans compter). L'image affichée ne change donc
+    // pas de nature au début de la série (plus de « retour en arrière » de la vidéo) et le modèle est déjà chaud.
+    startPreview();
+    await waitReady(tok, 2500); // première image analysée → l'indicateur disparaît
+    if (gone()) return;
     const willPlace = placementWanted();
     if (!willPlace) {
+      setBottom('countdown');
       for (const n of [3, 2, 1]) {
         if (gone()) return;
         center(`<div class="bignum">${n}</div>`);
@@ -1566,6 +1656,54 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     if (gone()) return;
     runSet();
     if (willPlace) startPlacement(); // l'assistant de placement remplace le compte à rebours : on compte (calibration) quand le cadrage est bon
+  }
+  const nextPaint = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+  // Attend la première image analysée (état « prête »), au plus `ms` (jamais de blocage : on continue quand même)
+  function waitReady(tok: number, ms: number): Promise<void> {
+    const t0 = performance.now();
+    return new Promise((resolve) => {
+      const check = (): void => {
+        if (cam.phase !== 'preparing' || T.closed || tok !== T.tok || performance.now() - t0 > ms) resolve();
+        else setTimeout(check, 50);
+      };
+      check();
+    });
+  }
+  // Aperçu avant la série (compte à rebours / placement) : image analysée + squelette, rien n'est compté
+  function startPreview(): void {
+    const pace = new Pacer(handEx ? HZ.hand : HZ.body);
+    resetTrack();
+    T.drawn = null;
+    loop.start((now) => {
+      if (T.paused || !pace.due(now) || !grab(now)) return false;
+      if (handEx) {
+        const hd = pickHand(detectHands(frame, now), curSide(), T.handPrev);
+        pace.done(now, performance.now());
+        T.handPrev = hd;
+        paintFrame();
+        T.lastHand = hd ? hd.lm : null;
+        if (hd) T.drawn = drawHand(g, project(smooth.apply(hd.lm, now)), V.W, V.H, isMirror(), { keep: true });
+        else {
+          smooth.reset();
+          T.drawn = null;
+        }
+      } else {
+        const lm = guard.check(detect(frame, now), now, V.fw / V.fh).lm;
+        pace.done(now, performance.now());
+        paintFrame();
+        T.lastLm = lm ?? null;
+        if (lm)
+          T.drawn = drawSkeleton(g, project(smooth.apply(lm, now)), V.W, V.H, new Set<number>(), isMirror(), true);
+        else {
+          smooth.reset();
+          T.drawn = null;
+        }
+      }
+      T.ticks = (T.ticks || 0) + 1;
+      T.cost = pace.cost;
+      cam.send('analyzed');
+      return true;
+    });
   }
 
   function runSet(): void {
@@ -1614,7 +1752,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
           });
           if (T.live?.review && !rep.faults.includes('wrongMove')) {
             T.live.review(
-              T.kf || annotated(),
+              T.kf ? annotated(384, T.kf) : annotated(),
               { ...rep.meas, dur: rep.dur, faults: rep.faults, move: T.mm?.describe() },
               tk.repLog.slice(-4, -1).map((r: { n: number; meas?: { romPct: number } | null; faults: string[] }) => ({
                 n: r.n,
@@ -1640,15 +1778,14 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     $('.depth').hidden = dose.type === 'hold';
     $('.mini-fig').hidden = false;
     paintVideoBtn();
-    $('[data-t="end"]').hidden = false;
-    $('[data-t="guided"]').hidden = true;
-    $('[data-t="pause"]').hidden = false;
+    setBottom('running');
     $('[data-t="replace"]').hidden = false;
     $('#cntlbl').textContent = dose.type === 'hold' ? `/ ${holdTarget} ${t('sec')}` : `/ ${dose.reps}`;
     $('#cnt').textContent = '0';
     $('#ring').style.strokeDashoffset = String(RING);
     T.active = true;
     T.paused = false;
+    cam.send('run');
     startLive();
     let lastWarn = 0;
     // Compteur, anneau, barre d'amplitude ; retourne true si la série est terminée
@@ -1661,7 +1798,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
         (st.progress || 0) > (T.kfP || 0) + 0.04 &&
         performance.now() - (T.kfT || 0) > 180
       ) {
-        T.kf = annotated();
+        T.kf = keyFrame(); // copie réduite seulement : l'encodage JPEG (cher) se fait une fois, en fin de répétition
         T.kfP = st.progress || 0;
         T.kfT = performance.now();
       }
@@ -1686,13 +1823,15 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       pace.done(now, performance.now());
       T.ticks = (T.ticks || 0) + 1;
       T.cost = pace.cost;
+      cam.send('analyzed');
     };
     if (handEx) {
-      const loopHand = (): void => {
-        if (!T.active) return;
-        T.raf = requestAnimationFrame(loopHand);
-        const now = performance.now();
-        if (T.paused || !pace.due(now) || !grab(now)) return;
+      const stepHand = (now: number): boolean => {
+        if (!T.active) {
+          loop.stop();
+          return false;
+        }
+        if (T.paused || !pace.due(now) || !grab(now)) return false;
         const side = curSide();
         const hd = pickHand(detectHands(frame, now), side, T.handPrev);
         tock(now);
@@ -1714,7 +1853,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
           }
           const ws = hd ? sideVote.push(hd, side) : false;
           placeStep(now, { hand: hd ? hd.lm : null, wrongHand: ws });
-          return;
+          return true;
         }
         if (!hd) {
           smooth.reset();
@@ -1726,7 +1865,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
             cue('handInView');
             showCue(cueText('handInView'), 'bad');
           }
-          return;
+          return true;
         }
         const inFrame = handInFrame(hd.lm);
         T.drawn = drawHand(g, project(smooth.apply(hd.lm, now)), V.W, V.H, isMirror(), { keep: true, bad: !inFrame });
@@ -1741,7 +1880,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
         // Avant de commencer à compter : la main montrée est clairement celle de l'autre côté → on le dit (6 s au plus,
         // ensuite on compte quand même : de profil, l'étiquette gauche / droite du modèle peut se tromper)
         const wrongSide = !tk.calibrated && sideVote.push(hd, side);
-        if (side && hd.label && !tk.calibrated && !sideVote.ready) return; // 6 premières images : on vérifie d'abord de quelle main il s'agit
+        if (side && hd.label && !tk.calibrated && !sideVote.ready) return true; // 6 premières images : on vérifie d'abord de quelle main il s'agit
         if (wrongSide && (T.wrongHandMs || 0) < 6000) {
           T.wrongHandMs = (T.wrongHandMs || 0) + Math.min(200, now - (T.wrongHandT || now));
           T.wrongHandT = now;
@@ -1754,11 +1893,11 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
               if ($('.cue span').textContent === t(k)) showCue('');
             }, 3500);
           }
-          return;
+          return true;
         }
         T.wrongHandT = 0;
         // main qui sort de l'image : points extrapolés, mesures fausses → on ne compte pas ces images
-        if (!handInFrame(hd.lm, 0.04)) return;
+        if (!handInFrame(hd.lm, 0.04)) return true;
         const st: StepState = tk.update({ hand: handPx(hd.lm, V.fw, V.fh), hand3: hd.world || null }, now);
         T.lastSt = st;
         hud(st);
@@ -1778,15 +1917,17 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
             }, 3500);
           }
         }
+        return true;
       };
-      T.raf = requestAnimationFrame(loopHand);
+      loop.start(stepHand); // remplace l'aperçu : même boucle
       return;
     }
-    const loop = (): void => {
-      if (!T.active) return;
-      T.raf = requestAnimationFrame(loop);
-      const now = performance.now();
-      if (T.paused || !pace.due(now) || !grab(now)) return;
+    const stepBody = (now: number): boolean => {
+      if (!T.active) {
+        loop.stop();
+        return false;
+      }
+      if (T.paused || !pace.due(now) || !grab(now)) return false;
       const gd = guard.check(detect(frame, now), now, V.fw / V.fh);
       const lm = gd.lm;
       tock(now);
@@ -1805,18 +1946,18 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
         T.lastLm = lm ?? null;
         T.lastFj = fj;
         placeStep(now, { lm: lm ?? null });
-        return;
+        return true;
       }
       if (!lm) {
         smooth.reset();
         T.drawn = null;
-        return;
+        return true;
       }
       const proj = project(smooth.apply(lm, now));
       T.drawn = drawSkeleton(g, proj, V.W, V.H, fj, isMirror(), true);
       T.lastLm = lm ?? null;
       T.lastFj = fj;
-      if (gd.jumped) return; // quelqu'un passe derrière : on garde le squelette du patient, on ne compte pas cette image
+      if (gd.jumped) return true; // quelqu'un passe derrière : on garde le squelette du patient, on ne compte pas cette image
       const p = { ...toPx(lm, V.fw, V.fh), ...depthFor(lm, V.fw, V.fh, lastWorldLandmarks(), segCal) };
       if (!bodyVisible(p)) {
         if (now - lastWarn > 3000) {
@@ -1824,7 +1965,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
           cue('notVisible');
           showCue(t('notVisible'), 'bad');
         }
-        return;
+        return true;
       }
       const tk = T.tracker as TrackerT;
       const dp = detectPlane(p);
@@ -1835,7 +1976,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
           cue(k);
           showCue(t(k), 'bad');
         }
-        return;
+        return true;
       }
       const st: StepState = tk.update(p, now);
       T.lastSt = st;
@@ -1852,8 +1993,9 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       }
       // image clé = point le plus avancé de la répétition (dans hud)
       hud(st);
+      return true;
     };
-    T.raf = requestAnimationFrame(loop);
+    loop.start(stepBody); // remplace l'aperçu : même boucle
   }
   $('[data-t="end"]').onclick = () => {
     if (T.paused) setPause(false);
@@ -1891,7 +2033,8 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     if (!T.active) return;
     T.active = false;
     const was = stopLive();
-    cancelAnimationFrame(T.raf);
+    loop.stop();
+    cam.send('stop');
     clearOverlay();
     showCue('');
     const sum = (T.tracker as TrackerT).summary() as SetSummary;
@@ -1923,9 +2066,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
   function startGuided(): void {
     $('.setup').hidden = true;
     $('.counter').hidden = false;
-    $('[data-t="end"]').hidden = false;
-    $('[data-t="guided"]').hidden = true;
-    $('[data-t="pause"]').hidden = false;
+    setBottom('running');
     T.active = true;
     T.paused = false;
     if ((T.selfView || T.liveAI) && hasCam()) void mirrorOn();

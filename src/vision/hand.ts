@@ -54,8 +54,27 @@ interface MediaPipeModule {
 let hands: HandLandmarkerLike | null = null;
 const noop = (): void => undefined;
 
-export async function loadHands(onStatus: (s: 'lib' | 'model' | 'ready') => void = noop): Promise<HandLandmarkerLike> {
-  if (hands) return hands;
+// Chargement unique (préchargement à l'écran de préparation + appel au démarrage = un seul chargement).
+let loading: Promise<HandLandmarkerLike> | null = null;
+export function loadHands(onStatus: (s: 'lib' | 'model' | 'ready') => void = noop): Promise<HandLandmarkerLike> {
+  if (hands) {
+    onStatus('ready');
+    return Promise.resolve(hands);
+  }
+  if (!loading) {
+    loading = loadHandsOnce(onStatus).catch((e: unknown) => {
+      loading = null;
+      throw e;
+    });
+    return loading;
+  }
+  // chargement déjà lancé ailleurs (préchargement) : cet appelant est aussi prévenu quand c'est prêt
+  return loading.then((l) => {
+    onStatus('ready');
+    return l;
+  });
+}
+async function loadHandsOnce(onStatus: (s: 'lib' | 'model' | 'ready') => void): Promise<HandLandmarkerLike> {
   onStatus('lib');
   const mp = (await import(/* @vite-ignore */ `${CONFIG.mediapipeBase}/vision_bundle.mjs`)) as MediaPipeModule;
   const fileset = await mp.FilesetResolver.forVisionTasks(`${CONFIG.mediapipeBase}/wasm`);
@@ -93,7 +112,28 @@ export async function loadHands(onStatus: (s: 'lib' | 'model' | 'ready') => void
  *  `src` : élément vidéo ou canevas contenant l'image à analyser (jamais retournée en miroir). */
 export function detectHands(src: HandFrameSource, ts: number): DetectedHand[] {
   if (!hands || (src.readyState !== undefined && src.readyState !== null && src.readyState < 2)) return [];
-  return parseHands(hands.detectForVideo(src, ts));
+  return parseHands(hands.detectForVideo(src, monoTs(ts)));
+}
+/** Le modèle est-il chargé (sans le charger) ? */
+export const handsLoaded = (): boolean => hands !== null;
+
+// Mode VIDEO de MediaPipe : horodatages strictement croissants, sinon exception (échauffement et écrans partagent le modèle).
+let lastTs = 0;
+const monoTs = (ts: number): number => (lastTs = Math.max(ts, lastTs + 1));
+
+let warmed = false;
+/** Première inférence « à blanc » (compilation WebGL) pendant la préparation de la caméra, pas pendant la série. */
+export function warmUpHands(): void {
+  if (!hands || warmed || typeof document === 'undefined') return;
+  warmed = true;
+  try {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    hands.detectForVideo(c, monoTs(performance.now()));
+  } catch {
+    /* échauffement facultatif */
+  }
 }
 // Étiquette gauche / droite : vérifié avec le vrai modèle (hand_landmarker.task, tasks-vision 1.1.1) sur des photos
 // non retournées — une main droite réelle sort « Right », la même photo retournée sort « Left » (tests/overlay.e2e.mjs).
