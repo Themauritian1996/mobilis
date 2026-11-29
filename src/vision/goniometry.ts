@@ -6,6 +6,11 @@
 //   w, h  : taille de l'image en pixels (corrige le rapport largeur/hauteur : on travaille en pixels carrés)
 //   world : (option) 33 points 3D en mètres (worldLandmarks), origine au milieu des hanches, x → droite de l'image, y ↓, z : plus petit = plus près de la caméra
 //   hand  : (option) { lm: 21 points normalisés de la main, world? }
+//   seg   : (option) longueurs vraies des segments (pixels) issues de la calibration debout (out-of-plane.ts)
+//   oop   : (option) seuils de la correction hors plan
+// Correction hors plan (ADR 0010) : avec `world` et/ou `seg`, coude, genou, hanche, flexion/abduction d'épaule et
+// fente de cheville deviennent des angles 3D dès que l'inclinaison d'un segment dépasse 10° (fondu jusqu'à 20°) ;
+// au-delà de 25° : `outOfPlane: true` et `q` réduit. Sans `world` ni `seg`, calcul 2D strictement inchangé.
 // Sortie : { deg, vis, q?, draw? } ou null (point manquant / vue impossible)
 //   deg  : valeur du test (degrés, ou % de la longueur de jambe pour la flexion lombaire)
 //   vis  : visibilité minimale des points utilisés (0–1)
