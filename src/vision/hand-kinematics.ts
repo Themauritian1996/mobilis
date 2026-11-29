@@ -34,8 +34,8 @@ const pt = (h: readonly HP[], k: number): HP => h[k] as HP;
 const d2 = (a: HP, b: HP): number => Math.hypot(a.x - b.x, a.y - b.y);
 const d3 = (a: HP, b: HP): number => Math.hypot(a.x - b.x, a.y - b.y, (a.z ?? 0) - (b.z ?? 0));
 
-/** Repère orthonormé de la main. `ok` = false quand la ligne des jointures est trop courte en 3D (< 40 % de la paume :
- *  points dégénérés, la normale à la paume n'est pas fiable). */
+/** Repère orthonormé de la main. `ok` = false quand la ligne des jointures est trop courte en 3D (< 50 % de la paume ;
+ *  main réelle ≈ 70–80 %) : profondeur écrasée par le modèle (fréquent de profil), la normale à la paume n'est pas fiable. */
 export interface HandFrame3 {
   u: V3;
   n: V3;
@@ -49,7 +49,7 @@ export function handFrame3(h3: readonly HP[]): HandFrame3 {
   const u = unit(a);
   const n = unit(cross(u, k));
   const w = cross(n, u);
-  return { u, n, w, ok: len(a) > 0 && len(k) >= 0.4 * len(a) && len(cross(u, k)) > 1e-9 };
+  return { u, n, w, ok: len(a) > 0 && len(k) >= 0.5 * len(a) && len(cross(u, k)) > 1e-9 };
 }
 
 /** Repère reconstruit à partir d'un axe long `u` et d'une direction radio-ulnaire approchée `w` (moyennes lissées). */

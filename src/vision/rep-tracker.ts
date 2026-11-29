@@ -161,10 +161,12 @@ export const VALID_DEFAULTS: Readonly<Record<HandKind, ValidSpec>> = {
     offAxisMax: 20,
     offAxisShare: 0.7,
     twistMax: 25,
-    // ténodèse : en extension complète, les doigts détendus se plient passivement (Δ fermeture ≈ 0,2–0,3) ; un geste de
-    // saisie ou un poing ferme la main de 0,6–0,8 paume
-    closeMax: 0.4,
-    wristMoveMax: 0.6,
+    // ténodèse : en extension complète, les doigts détendus se plient passivement (Δ fermeture ≈ 0,2–0,3 sur le
+    // générateur, jusqu'à 0,45–0,5 sur des mains réelles) ; un geste de saisie ou un poing ferme la main de 0,6–0,8 paume
+    closeMax: 0.5,
+    // déplacement du poignet pendant la répétition (depuis le repos qui la précède) : le point « poignet » du modèle
+    // bouge de 0,4–0,7 taille de main quand le poignet s'étend sur des mains réelles ; avant-bras qui glisse ≥ 0,8–1
+    wristMoveMax: 0.75,
     rollMax2D: 0.35,
     axisCamMin: 0.5,
   },
@@ -173,7 +175,7 @@ export const VALID_DEFAULTS: Readonly<Record<HandKind, ValidSpec>> = {
     offAxisShare: 0.7,
     twistMax: 25,
     closeMax: 0.3,
-    wristMoveMax: 0.6,
+    wristMoveMax: 0.75,
     rollMax2D: 0.35,
     axisCamMin: 0.5,
   },
@@ -1016,8 +1018,9 @@ export class Tracker {
             add(V.hand === 'pronSup' ? 'fistToCam' : V.hand === 'wristDev' ? 'handFlatToCam' : 'handSideOn');
         }
         if (!isNil(V.facingMin) && towardCamera(f3.n) < V.facingMin) add('palmToCam');
-      } else if (this.facing.ok) {
-        // 2D seule (ou points 3D dégénérés) : rotation de la main estimée par la largeur apparente des jointures
+      } else if (this.facing.ok && !p.hand3) {
+        // 2D seule : rotation de la main estimée par la largeur apparente des jointures (points 3D présents mais
+        // dégénérés : image non jugée sur l'orientation, la largeur 2D des jointures dépend alors de la vue)
         const kr = knuckleRatio2D(h);
         if (!isNil(V.rollMax2D) && Math.abs(kr - hb.kr) > V.rollMax2D) add('forearmStill');
         if (!isNil(V.rollMin2D) && hb.kr > 0.2 && kr < V.rollMin2D * hb.kr) add('palmToCam');
@@ -1313,9 +1316,21 @@ export class Tracker {
           const pss = this.calib.map((x) => x.ps ?? 0);
           const mps = pss.reduce((a, b) => a + b, 0) / (pss.length || 1);
           this.hb.side2D = Math.abs(mps) >= FACE_MIN ? Math.sign(mps) : 0;
+          // étiquette de référence : la main prescrite (côté travaillé), sinon l'étiquette majoritaire du départ
           const labs = this.calib.map((x) => x.lab).filter((l): l is 'L' | 'R' => !!l);
           const nL = labs.filter((l) => l === 'L').length;
-          this.hb.label = labs.length ? (nL * 2 > labs.length ? 'L' : nL * 2 < labs.length ? 'R' : null) : null;
+          this.hb.label =
+            labs.length && this.forceSide
+              ? this.forceSide
+              : labs.length
+                ? nL * 2 > labs.length
+                  ? 'L'
+                  : nL * 2 < labs.length
+                    ? 'R'
+                    : null
+                : null;
+          // repère 3D de départ pris sur une image à l'étiquette inversée : non fiable, repris au premier repos fiable
+          if (p.label && this.hb.label && p.label !== this.hb.label) this.hb.f3 = null;
           this.facing = { turned: false, ms: 0, ok: true };
           this.restWrist = { ...this.hb.wrist };
           this.restClose = this.hb.close;
