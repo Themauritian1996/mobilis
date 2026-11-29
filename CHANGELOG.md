@@ -4,6 +4,16 @@ Toutes les modifications notables de Mobilis sont consignées dans ce fichier.
 
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le versionnement suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.0.2] — 2026-11-29
+
+### Corrigé
+- Séance : l'indicateur « Préparation de la caméra » ne reste plus affiché ; une seule boucle d'images (plus d'image qui « recule » au début de la série) ; modèles préchargés et préchauffés avant le décompte ; bouton « Annuler » pendant le décompte.
+- Comptage : une répétition qui ne respecte pas la cinématique de l'exercice n'est plus comptée ni félicitée (critères par exercice : plan, axe, segments immobiles, orientation, forme, durée, hors plan) ; consigne précise à la place ; mouvements non valides affichés dans le résumé.
+- Coach Gemini : contexte exact de l'exercice et données réelles de chaque répétition ; filtrage des commentaires hors sujet ; ne félicite jamais une répétition rejetée ; image encodée en arrière-plan.
+
+### Ajouté
+- Coach vocal pendant les mesures d'amplitude (départ, mouvement, résultat comparé à la mesure précédente, à la première et à la norme).
+
 ## [2.0.1] — 2026-11-29
 
 ### Ajouté
