@@ -4,7 +4,7 @@ Toutes les modifications notables de Mobilis sont consignées dans ce fichier.
 
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le versionnement suit [SemVer](https://semver.org/lang/fr/).
 
-## [2.0.0] — en cours (branche `dev-v2`)
+## [2.0.0] — 2026-11-29
 
 ### Ajouté
 
@@ -18,7 +18,7 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le ve
 ### Modifié
 
 - Pré-cache du service worker étendu aux modules v2 ; contrat des exports v1.15 vérifié pour la parité.
-- Version du paquet : `2.0.0-dev.0`.
+- Version du paquet : `2.0.0`.
 
 ## [1.15] — branche `main`
 
