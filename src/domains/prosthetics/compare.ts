@@ -9,7 +9,8 @@ import type { FindingStatus } from '../gait/index.ts';
 import type { ProstheticAssessment } from './deviations.ts';
 
 /** Statut simplifié d'une déviation pour l'affichage. */
-export type DeviationState = 'present' | 'possible' | 'observe' | 'absent' | 'insufficient';
+/** `doubt` = mesure au-delà du seuil sans le signe d'accompagnement exigé : incertain, jamais retenu. */
+export type DeviationState = 'present' | 'possible' | 'doubt' | 'observe' | 'absent' | 'insufficient';
 
 export const stateOf = (status: FindingStatus): DeviationState => {
   switch (status) {
@@ -17,6 +18,8 @@ export const stateOf = (status: FindingStatus): DeviationState => {
       return 'present';
     case 'possible':
       return 'possible';
+    case 'doubt':
+      return 'doubt';
     case 'observe':
       return 'observe';
     case 'absent':

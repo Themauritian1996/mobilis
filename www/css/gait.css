@@ -147,3 +147,15 @@
 .gc-showall { margin-top: var(--s3); min-height: 44px; }
 .gc-delta th small { font-weight: 400; }
 .gc-ab a { display: inline-flex; align-items: center; min-height: 44px; }
+.gc-ddx { margin-top: var(--s3); border-top: 1px solid var(--line); }
+.gc-ddx-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 10px; }
+.gc-ddx-item { border-inline-start: 4px solid var(--line); padding: 4px 0 4px 10px; }
+.gc-ddx-item.lean-favoured { border-color: var(--neg); }
+.gc-ddx-item.lean-plausible { border-color: var(--warn); }
+.gc-ddx-item h5 { font-size: var(--fs-md); margin: 0 0 4px; }
+.gc-ddx-rank { color: var(--muted); font-weight: 400; }
+.gc-ddx-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 16px; }
+.gc-ddx-col h6 { font-size: var(--fs-sm); margin: 4px 0; }
+.gc-ddx-signs { list-style: none; padding: 0; margin: 0; }
+.gc-ddx-signs li { margin: 4px 0; }
+.gc-doubt-note { border-inline-start: 4px solid var(--warn); padding-inline-start: 8px; }

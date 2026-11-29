@@ -8,12 +8,16 @@
  */
 import {
   evaluateFindings,
+  GAIT_FINDINGS,
+  hipHikingCompanions,
+  withDifferentials,
   pick,
   sideDelta,
   sideRatioPct,
   threshold,
   DEFAULT_GAIT_CONFIG,
   type AmputationLevel,
+  type CriterionRole,
   type CriterionSpec,
   type DeterminantId,
   type FindingDefinition,
@@ -21,6 +25,7 @@ import {
   type GaitAnalysis,
   type GaitConfig,
   type ProsthesisInput,
+  type Side,
 } from '../gait/index.ts';
 import prostheticJson from './data/prosthetic-findings.json';
 
@@ -54,6 +59,7 @@ interface Def {
   readonly determinants: readonly DeterminantId[];
   readonly criteria: readonly CriterionSpec[];
   readonly observeOnly?: boolean;
+  readonly companionRequired?: readonly CriterionRole[];
 }
 
 const H = 'proposed_heuristic' as const;
@@ -136,7 +142,11 @@ const DEFS: readonly Def[] = [
         refs: ['kerrigan2000'],
         evaluate: threshold(pick.self('pelvic_obliquity_swing'), 'below', -1.5, -3),
       },
+      // Signe d'accompagnement exigé (prothèse trop longue, genou prothétique raide, flexion hanche-genou insuffisante,
+      // circumduction) : sans lui, « doute » (incertain), jamais retenu.
+      ...hipHikingCompanions,
     ],
+    companionRequired: ['companion'],
   },
   {
     id: 'lateral_trunk_bending',
@@ -322,7 +332,7 @@ export const PROSTHETIC_DEVIATIONS: readonly (FindingDefinition & {
     criteria: d.criteria,
     determinants: d.determinants,
     causes,
-    differentials: [],
+    differentialNotes: [],
     management: [
       ...j.suggestions_prosthetist.map((s) => `À discuter avec le prothésiste : ${s}`),
       ...j.exercises,
@@ -337,12 +347,18 @@ export const PROSTHETIC_DEVIATIONS: readonly (FindingDefinition & {
     levels: j.levels,
     safety: j.safety ?? null,
     ...(d.observeOnly ? { observeOnly: true } : {}),
+    ...(d.companionRequired ? { companionRequired: d.companionRequired } : {}),
   };
 });
 
 export interface ProstheticAssessment {
   readonly prosthesis: ProsthesisInput;
   readonly catalogLevel: 'transtibial' | 'transfemoral';
+  /**
+   * Défauts du côté SAIN qui portent des diagnostics différentiels (ex. pied tombant « possible » avec vaulting observé :
+   * vaulting compensatoire ou vrai pied tombant). Vide si aucun. Le statut du défaut est inchangé.
+   */
+  readonly soundSideDifferentials: readonly FindingResult[];
   /** Toutes les déviations du niveau, côté prothétique (alerte, à observer, absente ou données insuffisantes). */
   readonly deviations: readonly (FindingResult & { safety: string | null })[];
   readonly disclaimer: string;
@@ -362,9 +378,17 @@ export function assessProstheticGait(
   const lvl = catalogLevel(prosthesis.level);
   const defs = PROSTHETIC_DEVIATIONS.filter((d) => d.levels.includes(lvl));
   const res = evaluateFindings(defs, analyses, config, [prosthesis.side]);
+  const soundSide: Side = prosthesis.side === 'L' ? 'R' : 'L';
+  const soundSideDifferentials = withDifferentials(
+    evaluateFindings(GAIT_FINDINGS, analyses, config, [soundSide]),
+    analyses,
+    config,
+    prosthesis,
+  ).filter((f) => f.differentials.length > 0);
   return {
     prosthesis,
     catalogLevel: lvl,
+    soundSideDifferentials,
     deviations: res.map((r) => {
       const d = defs.find((x) => x.id === r.id)!;
       const levelNote =

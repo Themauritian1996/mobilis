@@ -11,6 +11,7 @@ import {
   reference,
   type CriterionResult,
   type CycleCurve,
+  type DifferentialResult,
   type DeterminantResult,
   type FindingResult,
   type GaitAnalysis,
@@ -358,16 +359,20 @@ export function jointPhaseTable(list: readonly JointPhaseResult[], locale = 'fr-
 }
 
 // ---------------------------------------------------------------------------------------------------- Défauts probables
-export const FINDING_SHOWN: readonly string[] = ['probable', 'possible', 'observe'];
+export const FINDING_SHOWN: readonly string[] = ['probable', 'possible', 'doubt', 'observe'];
 const FINDING_RANK: Readonly<Record<string, number>> = {
   probable: 0,
   possible: 1,
-  observe: 2,
-  insufficient_data: 3,
-  absent: 4,
+  doubt: 2,
+  observe: 3,
+  insufficient_data: 4,
+  absent: 5,
 };
 
 export interface CriterionView {
+  readonly id: string;
+  /** Statut du critère : confident | doubt | absent | unavailable. */
+  readonly status: string;
   readonly role: string;
   readonly text: string;
   readonly valueText: string;
@@ -376,6 +381,20 @@ export interface CriterionView {
   readonly agreementPct: number | null;
   readonly estimate: boolean;
   readonly thresholdStatus: string;
+}
+
+/** Diagnostic différentiel : signes pour / contre mesurés, causes à vérifier (identifiants pour la traduction). */
+export interface DifferentialView {
+  readonly id: string;
+  readonly rank: number;
+  readonly kind: string;
+  readonly name: string;
+  readonly lean: string;
+  readonly supports: readonly CriterionView[];
+  readonly against: readonly CriterionView[];
+  readonly causes: readonly { readonly id: string; readonly text: string }[];
+  readonly references: readonly string[];
+  readonly unvalidated: boolean;
 }
 
 export interface FindingView {
@@ -387,7 +406,12 @@ export interface FindingView {
   readonly confidencePct: number;
   readonly why: readonly CriterionView[];
   readonly causes: readonly string[];
-  readonly differentials: readonly string[];
+  /** Diagnostics différentiels simples (noms du catalogue). */
+  readonly differentialNotes: readonly string[];
+  /** Diagnostics différentiels structurés (liste ordonnée, signes pour / contre). */
+  readonly differentials: readonly DifferentialView[];
+  /** `companion_missing` : « doute » faute du signe d'accompagnement exigé. */
+  readonly uncertainReason: string | null;
   readonly suggestions: readonly string[];
   readonly references: readonly string[];
   readonly determinants: readonly string[];
@@ -402,6 +426,8 @@ export function criterionView(c: CriterionResult, locale = 'fr-CA'): CriterionVi
   const d = c.unit === 'm' ? 3 : 1;
   const t = (v: number | null): string | null => (v === null ? null : `${fmtNum(v, d, locale)}${u}`);
   return {
+    id: c.id,
+    status: c.status,
     role: c.role,
     text: c.text,
     valueText: t(c.value) ?? '–',
@@ -413,32 +439,65 @@ export function criterionView(c: CriterionResult, locale = 'fr-CA'): CriterionVi
   };
 }
 
-/** Défauts à afficher (probable, possible, à observer), du plus probable au moins probable. */
+export function differentialView(d: DifferentialResult, lang: string, locale = 'fr-CA'): DifferentialView {
+  return {
+    id: d.id,
+    rank: d.rank,
+    kind: d.kind,
+    name: lang === 'fr' ? d.name_fr : d.name_en,
+    lean: d.lean,
+    supports: d.supports.map((c) => criterionView(c, locale)),
+    against: d.against.map((c) => criterionView(c, locale)),
+    causes: d.causes,
+    references: d.refs,
+    unvalidated: d.unvalidatedThresholds.length > 0,
+  };
+}
+
+/**
+ * Lecture défensive : les évaluations enregistrées avant les diagnostics différentiels structurés portent
+ * `differentials: string[]` (noms simples) et pas de `differentialNotes`.
+ */
+function splitDifferentials(f: FindingResult): { notes: string[]; structured: DifferentialResult[] } {
+  const raw = (f as { differentials?: readonly unknown[] }).differentials ?? [];
+  const legacy = raw.filter((x): x is string => typeof x === 'string');
+  const structured = raw.filter(
+    (x): x is DifferentialResult => typeof x === 'object' && x !== null && 'supports' in x && 'against' in x,
+  );
+  return { notes: [...(f.differentialNotes ?? legacy)], structured };
+}
+
+/** Défauts à afficher (probable, possible, doute, à observer), du plus probable au moins probable. */
 export function findingViews(list: readonly FindingResult[], lang: string, locale = 'fr-CA'): FindingView[] {
   return list
     .filter((f) => FINDING_SHOWN.includes(f.status))
     .sort((a, b) => (FINDING_RANK[a.status] ?? 9) - (FINDING_RANK[b.status] ?? 9) || b.score - a.score)
-    .map((f) => ({
-      key: `${f.id}:${f.side}`,
-      id: f.id,
-      name: lang === 'fr' ? f.name_fr : f.name_en,
-      side: f.side,
-      status: f.status,
-      confidencePct: Math.round(f.score * 100),
-      why: f.why.map((c) => criterionView(c, locale)),
-      causes: f.causes,
-      differentials: f.differentials,
-      suggestions: f.suggestions,
-      references: f.references,
-      determinants: f.determinants,
-      camera2dLimits: f.camera2dLimits,
-      // Texte du critère (jamais son identifiant interne ni le code « proposed_heuristic »).
-      unvalidated: f.unvalidatedThresholds.map(
-        (u) => f.criteria.find((c) => c.id === u.criterion)?.text ?? u.criterion,
-      ),
-      estimate: f.estimate,
-      evidenceLevel: f.evidenceLevel,
-    }));
+    .map((f) => {
+      const dd = splitDifferentials(f);
+      return {
+        differentialNotes: dd.notes,
+        differentials: dd.structured.map((x) => differentialView(x, lang, locale)),
+        uncertainReason: f.uncertainReason ?? null,
+        key: `${f.id}:${f.side}`,
+        id: f.id,
+        name: lang === 'fr' ? f.name_fr : f.name_en,
+        side: f.side,
+        status: f.status,
+        confidencePct: Math.round(f.score * 100),
+        why: f.why.map((c) => criterionView(c, locale)),
+        causes: f.causes,
+        suggestions: f.suggestions,
+        references: f.references,
+        determinants: f.determinants,
+        camera2dLimits: f.camera2dLimits,
+        // Texte du critère (jamais son identifiant interne ni le code « proposed_heuristic »).
+        unvalidated: f.unvalidatedThresholds.map(
+          (u) => f.criteria.find((c) => c.id === u.criterion)?.text ?? u.criterion,
+        ),
+        estimate: f.estimate,
+        evidenceLevel: f.evidenceLevel,
+      };
+    });
 }
 
 /** Défauts non retenus faute de données (pour une mention discrète). */
@@ -624,9 +683,10 @@ const RANK_DET: Readonly<Record<string, number>> = { affected: 0, uncertain: 1, 
 const RANK_FIND: Readonly<Record<string, number>> = {
   probable: 0,
   possible: 1,
-  observe: 2,
-  insufficient_data: 3,
-  absent: 4,
+  doubt: 2,
+  observe: 3,
+  insufficient_data: 4,
+  absent: 5,
 };
 
 /** Changements de statut des déterminants (seulement ceux qui changent). */
@@ -643,8 +703,8 @@ export function determinantChanges(cmp: GaitComparison): StatusChange[] {
 /** Changements de statut des défauts (déjà filtrés par le moteur : a ≠ b). */
 export function findingChanges(cmp: GaitComparison): StatusChange[] {
   return cmp.findings.map((f) => {
-    const ra = RANK_FIND[f.a] ?? 3;
-    const rb = RANK_FIND[f.b] ?? 3;
+    const ra = RANK_FIND[f.a] ?? 4;
+    const rb = RANK_FIND[f.b] ?? 4;
     return { id: f.id, side: f.side, a: f.a, b: f.b, direction: rb > ra ? 'better' : rb < ra ? 'worse' : 'other' };
   });
 }

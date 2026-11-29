@@ -218,8 +218,54 @@
           "threshold": "Hémibassin oscillant plus haut que l'hémibassin d'appui en oscillation moyenne (inverse de la chute pelvienne physiologique), > 3° sur la majorité des cycles",
           "thresholdType": "proposed_heuristic",
           "refs": ["kerrigan2000"]
+        },
+        {
+          "metric": "peak_knee_flexion_swing",
+          "phase": "ISw",
+          "view": "lateral",
+          "role": "companion",
+          "threshold": "SIGNE D'ACCOMPAGNEMENT (au moins un exigé) : genou raide, flexion du genou en oscillation < moyenne − 2 ET (Oberg 1994)",
+          "thresholdType": "norm_relative",
+          "refs": ["stanhope2014", "oberg1994"]
+        },
+        {
+          "metric": "peak_hip_flexion_swing",
+          "phase": "MSw",
+          "view": "lateral",
+          "role": "companion",
+          "threshold": "SIGNE D'ACCOMPAGNEMENT : flexion de hanche en oscillation < 20° (flexion hanche-genou insuffisante pour le passage du pied)",
+          "thresholdType": "proposed_heuristic",
+          "refs": ["stanhope2014", "perry2010"]
+        },
+        {
+          "metric": "ankle_angle",
+          "phase": "MSw",
+          "view": "lateral",
+          "role": "companion",
+          "threshold": "SIGNE D'ACCOMPAGNEMENT : dorsiflexion absente en oscillation moyenne (cheville < 0°)",
+          "thresholdType": "proposed_heuristic",
+          "refs": ["stanhope2014", "perry2010"]
+        },
+        {
+          "metric": "heel_rise_pct",
+          "phase": "MSt (membre controlatéral)",
+          "view": "lateral",
+          "role": "companion",
+          "threshold": "SIGNE D'ACCOMPAGNEMENT : membre fonctionnellement trop long (prothèse, orthèse) : vaulting, talon controlatéral qui décolle avant 31 % du cycle",
+          "thresholdType": "proposed_heuristic",
+          "refs": ["burris_prosthetic_gait", "aapmr_normal_gait"]
+        },
+        {
+          "metric": "foot_lateral_excursion_swing",
+          "phase": "MSw",
+          "view": "frontal|posterior",
+          "role": "companion",
+          "threshold": "SIGNE D'ACCOMPAGNEMENT : circumduction, arc latéral du pied en oscillation > 3 cm",
+          "thresholdType": "proposed_heuristic",
+          "refs": ["kerrigan2000"]
         }
       ],
+      "companionRule": "Décision clinique du 29 nov. 2026 : au moins UN signe d'accompagnement est exigé. Présent → « possible » (mesure frontale dans la bande de doute) ou « probable » (au-delà du seuil confiant). Absent alors que la mesure frontale dépasse le seuil → statut « doute » (incertain), jamais retenu. Sources : Kerrigan 2000 (définitions du hip hiking et de la circumduction ; l'abstract ne donne pas de seuils), Stanhope 2014 (le pelvic hiking et la circumduction compensent une flexion du genou et une dorsiflexion réduites en oscillation, post-AVC ; résumé consulté), Burris (prothèse trop longue : vaulting, circumduction, hip hiking). Seuils non publiés.",
       "causes": [
         "Hémiparésie avec genou raide et/ou pied tombant",
         "Faiblesse des fléchisseurs de hanche",

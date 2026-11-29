@@ -580,6 +580,41 @@
       "refs": ["physiopedia_amputee_gait"]
     }
   ],
+  "differentialRules": [
+    {
+      "id": "sound_foot_drop_with_vaulting",
+      "applies": "Amputé ; pied tombant « possible » ou « probable » du côté SAIN ; vaulting observé (décollement précoce du talon sain < 31 % du cycle, ou compensation vaulting retenue par le moteur). Le résultat est gardé tel quel et affiché avec deux diagnostics différentiels ordonnés.",
+      "differentials": [
+        {
+          "id": "compensatory_vaulting",
+          "name_fr": "Vaulting compensatoire",
+          "discriminant": "APPUI du côté sain : élévation précoce du talon, flexion plantaire de la cheville saine en mi-appui ; côté prothétique : flexion du genou insuffisante en oscillation, hémibassin plus haut.",
+          "causes": [
+            "Prothèse trop longue",
+            "Flexion insuffisante du genou prothétique (résistance trop élevée)",
+            "Suspension lâche (allongement fonctionnel en oscillation)"
+          ],
+          "refs": ["physiopedia_amputee_gait", "burris_prosthetic_gait", "esquenazi2014"]
+        },
+        {
+          "id": "true_foot_drop_sound",
+          "name_fr": "Vrai pied tombant du côté sain",
+          "discriminant": "OSCILLATION du côté sain : pas de dorsiflexion en oscillation moyenne ; contact initial à plat ou par l'avant-pied ; steppage ; circumduction.",
+          "refs": ["perry2010", "degheldere_normal_gait", "stewart2008"]
+        }
+      ],
+      "sources": "Définition et causes du vaulting : Physiopedia « Gait Deviations in Individuals with Lower Limb Amputations » (source secondaire, qui cite Esquenazi 2014 ; page relue le 29 nov. 2026 : « s'élève sur l'orteil du membre sain pendant l'oscillation du membre prothétique » ; causes prothèse trop longue, résistance du genou, suspension). La page ne décrit PAS la mesure en appui (talon précoce, flexion plantaire en mi-appui) : traduction en mesures = opérationnalisation du moteur, seuils proposed_heuristic, to_verify.",
+      "status": "to_verify"
+    }
+  ],
+  "companionRules": [
+    {
+      "id": "prosthetic_hip_hiking",
+      "rule": "Au moins un signe d'accompagnement exigé (genou raide, flexion de hanche insuffisante, dorsiflexion absente, vaulting/membre trop long, circumduction) ; absent → « doute » (incertain), jamais retenu.",
+      "refs": ["kerrigan2000", "stanhope2014", "burris_prosthetic_gait"],
+      "status": "to_verify"
+    }
+  ],
   "lengthSigns": {
     "tooLong": [
       "Lombalgie",

@@ -83,12 +83,76 @@ const clearanceCompensations: CriterionSpec[] = [
   },
 ];
 
+/**
+ * Signes d'accompagnement du hip hiking (décision clinique du 29 nov. 2026) : l'élévation de l'hémibassin oscillant n'est
+ * retenue que si un signe du déficit de dégagement qu'elle compense est observé — genou raide ou flexion hanche-genou
+ * insuffisante, dorsiflexion absente, membre fonctionnellement trop long (vaulting controlatéral, prothèse trop longue),
+ * circumduction. Sources : Kerrigan 2000 (définitions du hip hiking et de la circumduction), Stanhope 2014 (compensations
+ * d'une flexion du genou et d'une dorsiflexion réduites), Burris (signes de prothèse trop longue : vaulting,
+ * circumduction, hip hiking). Seuils `proposed_heuristic` (aucun seuil publié).
+ */
+export const hipHikingCompanions: readonly CriterionSpec[] = [
+  {
+    id: 'companion_stiff_knee',
+    role: 'companion',
+    text: 'Genou raide : flexion maximale du genou en oscillation < moyenne − 2 ET (Oberg 1994)',
+    metric: 'peak_knee_flexion_swing',
+    thresholdType: 'norm_relative',
+    refs: ['stanhope2014', 'oberg1994'],
+    evaluate: normZ(pick.self('peak_knee_flexion_swing'), 'below', kneeBand),
+  },
+  {
+    id: 'companion_low_hip_flexion',
+    role: 'companion',
+    text: 'Flexion de hanche en oscillation insuffisante pour le passage du pied (< 20°, doute < 24°)',
+    metric: 'peak_hip_flexion_swing',
+    thresholdType: 'proposed_heuristic',
+    refs: ['stanhope2014', 'perry2010'],
+    evaluate: (src, side) =>
+      threshold(pick.self('peak_hip_flexion_swing'), 'below', 20 + src.config.doubtBandDeg.hip, 20)(src, side),
+  },
+  {
+    id: 'companion_no_dorsiflexion',
+    role: 'companion',
+    text: 'Dorsiflexion absente en oscillation moyenne (cheville < 0°)',
+    metric: 'ankle_msw',
+    thresholdType: 'proposed_heuristic',
+    refs: ['stanhope2014', 'perry2010'],
+    evaluate: (src, side) =>
+      threshold(
+        pick.self('ankle_msw'),
+        'below',
+        src.config.footDrop.anomalyBelowDeg,
+        src.config.footDrop.confidentBelowDeg,
+      )(src, side),
+  },
+  {
+    id: 'companion_long_limb_vaulting',
+    role: 'companion',
+    text: 'Membre fonctionnellement trop long (prothèse, orthèse) : vaulting, décollement précoce du talon controlatéral (< 31 % du cycle)',
+    metric: 'heel_rise_pct',
+    thresholdType: 'proposed_heuristic',
+    refs: ['burris_prosthetic_gait', 'aapmr_normal_gait'],
+    evaluate: threshold(pick.other('heel_rise_pct'), 'below', 31, 25),
+  },
+  {
+    id: 'companion_circumduction',
+    role: 'companion',
+    text: 'Circumduction associée : arc latéral du pied en oscillation > 3 cm (vue frontale/postérieure)',
+    metric: 'foot_lateral_excursion_swing',
+    thresholdType: 'proposed_heuristic',
+    refs: ['kerrigan2000'],
+    evaluate: threshold(pick.self('foot_lateral_excursion_swing'), 'above', 0.03, 0.05),
+  },
+];
+
 interface Def {
   readonly id: string;
   readonly determinants: readonly DeterminantId[];
   readonly criteria: readonly CriterionSpec[];
   readonly global?: boolean;
   readonly doubtNeeds?: readonly CriterionRole[];
+  readonly companionRequired?: readonly CriterionRole[];
 }
 
 const DEFS: readonly Def[] = [
@@ -226,6 +290,8 @@ const DEFS: readonly Def[] = [
   },
   {
     id: 'hip_hiking',
+    // Signe d'accompagnement exigé : sans lui, la mesure frontale seule (estimation) reste « doute », jamais retenue.
+    companionRequired: ['companion'],
     determinants: ['pelvic_list'],
     criteria: [
       {
@@ -237,6 +303,7 @@ const DEFS: readonly Def[] = [
         refs: ['kerrigan2000'],
         evaluate: threshold(pick.self('pelvic_obliquity_swing'), 'below', -1.5, -3),
       },
+      ...hipHikingCompanions,
     ],
   },
   {
@@ -602,7 +669,7 @@ export const GAIT_FINDINGS: readonly FindingDefinition[] = DEFS.map((d) => {
     criteria: d.criteria,
     determinants: d.determinants,
     causes: j.causes,
-    differentials: j.differentials,
+    differentialNotes: j.differentials,
     management: j.management,
     refs: j.refs,
     evidenceLevel: j.evidenceLevel,
@@ -610,5 +677,6 @@ export const GAIT_FINDINGS: readonly FindingDefinition[] = DEFS.map((d) => {
     audience: 'patient_and_clinician',
     ...(d.global ? { global: true } : {}),
     ...(d.doubtNeeds ? { doubtNeeds: d.doubtNeeds } : {}),
+    ...(d.companionRequired ? { companionRequired: d.companionRequired } : {}),
   };
 });

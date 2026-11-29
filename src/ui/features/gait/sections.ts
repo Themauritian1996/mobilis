@@ -14,8 +14,10 @@ import {
   fmtSigned,
   statusClass,
   viewQuality,
+  type CriterionView,
   type DeltaRow,
   type DeterminantView,
+  type DifferentialView,
   type EstimateView,
   type FindingView,
   type JointChartData,
@@ -310,13 +312,62 @@ export function overlaySection(charts: readonly OverlayChart[], labelA: string, 
 }
 
 // ---------------------------------------------------------------------------------------------------- Défauts
+/** Texte traduit d'un critère (`crit_<id>`), sinon le texte français du moteur. */
+export function critText(c: Pick<CriterionView, 'id' | 'text'>): string {
+  const k = `crit_${c.id}`;
+  const v = t(k);
+  return v === k ? c.text : v;
+}
+
+const DDX_STATUS_CLS: Readonly<Record<string, string>> = {
+  confident: 'pos',
+  doubt: 'warn',
+  absent: '',
+  unavailable: '',
+};
+
+function signsHtml(title: string, signs: readonly CriterionView[]): string {
+  const rows = signs
+    .map(
+      (c) =>
+        `<li class="gc-ddx-sign st-${esc(c.status)}"><span class="chip sm ${DDX_STATUS_CLS[c.status] ?? ''}">${esc(t(`ddx_st_${c.status}`))}</span> ${esc(critText(c))}${c.status === 'unavailable' ? '' : ` — <b>${esc(c.valueText)}</b>`}${c.estimate ? ` ${estimateTag()}` : ''}</li>`,
+    )
+    .join('');
+  return `<div class="gc-ddx-col"><h6>${esc(title)}</h6><ul class="gc-ddx-signs">${rows}</ul></div>`;
+}
+
+const tOr = (key: string, fallback: string): string => {
+  const v = t(key);
+  return v === key ? fallback : v;
+};
+
+/**
+ * Diagnostics différentiels d'un défaut pouvant être la compensation d'un autre : liste ORDONNÉE, chacun avec ses
+ * signes pour / contre (mesurés), ses causes à vérifier et la mention « à valider par le clinicien ».
+ */
+export function differentialsHtml(list: readonly DifferentialView[]): string {
+  if (!list.length) return '';
+  const items = list
+    .map((d) => {
+      const how = tOr(`ddx_how_${d.id}`, '');
+      const causes = d.causes.map((c) => `<li>${esc(tOr(`ddx_cause_${c.id}`, c.text))}</li>`).join('');
+      return `<li class="gc-ddx-item lean-${esc(d.lean)}"><h5><span class="gc-ddx-rank">${esc(t('ddx_rank', { n: d.rank }))}</span> ${esc(tOr(`ddx_name_${d.id}`, d.name))} <span class="chip sm ${d.lean === 'favoured' ? 'neg' : 'warn'}">${esc(t(`ddx_lean_${d.lean}`))}</span></h5>
+        ${how ? `<p class="small">${esc(how)}</p>` : ''}
+        <div class="gc-ddx-cols">${signsHtml(t('ddx_for'), d.supports)}${signsHtml(t('ddx_against'), d.against)}</div>
+        ${causes ? `<p class="small"><b>${esc(t('ddx_causes'))}</b></p><ul class="small">${causes}</ul>` : ''}
+        ${d.unvalidated ? `<p class="small muted gc-tv">${esc(t('ddx_unvalidated'))}</p>` : ''}${refsHtml(d.references)}</li>`;
+    })
+    .join('');
+  return `<section class="gc-ddx" aria-label="${esc(t('ddx_title'))}"><h4>${esc(t('ddx_title'))}</h4><p class="small muted">${esc(t('ddx_intro'))}</p><ol class="gc-ddx-list">${items}</ol><p class="small muted">${esc(t('ddx_validate'))}</p></section>`;
+}
+
 export function findingsSection(list: readonly FindingView[], insufficient: number, titleKey = 'sec_findings'): string {
   const cards = list
     .map((f) => {
       const why = f.why
         .map(
           (c) =>
-            `<li><span class="gc-role">${esc(t(`role_${c.role}`))}</span> ${esc(c.text)} — <b>${esc(c.valueText)}</b>${c.anomalyText ? ` <small class="muted">(${esc(t('why_anomaly'))} ${esc(c.anomalyText)}${c.confidentText ? `, ${esc(t('why_confident'))} ${esc(c.confidentText)}` : ''})</small>` : ''}${c.agreementPct !== null ? ` <small class="muted">${esc(t('why_cycles', { p: c.agreementPct }))}</small>` : ''}${c.estimate ? ` ${estimateTag()}` : ''}${c.thresholdStatus === 'proposed_heuristic' || c.thresholdStatus === 'to_verify' ? ` <span class="gc-tv">${esc(t('why_unvalidated'))}</span>` : ''}</li>`,
+            `<li><span class="gc-role">${esc(t(`role_${c.role}`))}</span> ${esc(critText(c))} — <b>${esc(c.valueText)}</b>${c.anomalyText ? ` <small class="muted">(${esc(t('why_anomaly'))} ${esc(c.anomalyText)}${c.confidentText ? `, ${esc(t('why_confident'))} ${esc(c.confidentText)}` : ''})</small>` : ''}${c.agreementPct !== null ? ` <small class="muted">${esc(t('why_cycles', { p: c.agreementPct }))}</small>` : ''}${c.estimate ? ` ${estimateTag()}` : ''}${c.thresholdStatus === 'proposed_heuristic' || c.thresholdStatus === 'to_verify' ? ` <span class="gc-tv">${esc(t('why_unvalidated'))}</span>` : ''}</li>`,
         )
         .join('');
       const list_ = (title: string, items: readonly string[]): string =>
@@ -324,7 +375,8 @@ export function findingsSection(list: readonly FindingView[], insufficient: numb
       return `<article class="gc-find ${f.status}" aria-labelledby="gc-f-${esc(f.key)}">
         <header><h3 id="gc-f-${esc(f.key)}">${esc(f.name)}</h3><span class="chip ${f.status === 'probable' ? 'neg' : 'warn'}">${esc(t(`fst_${f.status}`))}</span><span class="chip">${esc(sideLabel(f.side))}</span><span class="chip">${esc(t('find_conf', { p: f.confidencePct }))}</span>${f.estimate ? estimateTag() : ''}</header>
         <h4>${esc(t('find_why'))}</h4><ul class="gc-why">${why}</ul>
-        ${list_(t('find_causes'), f.causes)}${list_(t('find_diff'), f.differentials)}
+        ${f.status === 'doubt' ? `<p class="small gc-doubt-note" role="note">${esc(t('find_doubt_note'))}</p>` : ''}
+        ${list_(t('find_causes'), f.causes)}${list_(t('find_diff'), f.differentialNotes)}${differentialsHtml(f.differentials)}
         ${f.suggestions.length ? `<h4>${esc(t('find_suggestions'))}</h4>${suggestionNote()}<ul>${f.suggestions.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
         ${f.camera2dLimits ? `<p class="small muted"><b>${esc(t('find_limits'))}</b> ${esc(f.camera2dLimits)}</p>` : ''}
         ${f.unvalidated.length ? `<p class="small muted">${esc(t('find_unvalidated'))} ${esc(f.unvalidated.join(' ; '))}</p>` : ''}
