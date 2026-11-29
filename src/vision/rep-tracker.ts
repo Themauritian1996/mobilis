@@ -15,9 +15,11 @@ import {
 import {
   handFrame3,
   handFrame3FromAxes,
+  handFraming,
   handMotion,
   handSize2D,
   knuckleRatio2D,
+  palmSide2D,
   thumbGaps,
   tipReach,
   touchedFingers,
@@ -45,6 +47,10 @@ interface HandData {
   hand?: readonly HandPt[] | null;
   /** 21 points 3D « monde » en mètres (worldLandmarks), si disponibles. */
   hand3?: readonly HandPt[] | null;
+  /** Taille (pixels) de l'image analysée : cadrage de la main vérifié avant la calibration (main entière, avec marge). */
+  view?: { readonly w: number; readonly h: number } | null;
+  /** Étiquette gauche / droite donnée par le modèle pour cette image (chiralité ; peut alterner par erreur). */
+  label?: 'L' | 'R' | null;
 }
 
 /** Sources 3D facultatives du corps (ADR 0010) : sans elles, toutes les mesures restent strictement 2D. */
@@ -617,6 +623,9 @@ export interface TrackStatus {
   rejected?: string;
   /** Nombre de mouvements non valides depuis le début de la série. */
   invalid?: number;
+  /** Main : cadrage à corriger avant la calibration (clé de consigne : « handInView », « pl_handFarther ») ; tant qu'il
+   *  est présent, le « zéro » n'est pas pris. */
+  place?: string;
 }
 
 /** Mouvement assez ample pour être une répétition, mais qui ne respecte pas la cinématique de l'exercice : non compté. */
@@ -664,6 +673,11 @@ interface Snap {
   checks: Record<string, number>;
   leg?: number;
   v3?: Vec3 | null;
+  /** Main : poignet (pixels), taille apparente, étiquette du modèle, face vue (palmSide2D). */
+  w?: { x: number; y: number };
+  sz?: number;
+  lab?: 'L' | 'R' | null;
+  ps?: number;
 }
 
 interface Base {
@@ -692,6 +706,10 @@ interface HandBase {
   size: number;
   kr: number;
   reach: number[];
+  /** Face de la main vue au départ (signe de palmSide2D ; 0 = indéterminée, main de profil). */
+  side2D?: number;
+  /** Étiquette gauche / droite majoritaire au départ. */
+  label?: 'L' | 'R' | null;
 }
 /** Image de la répétition la plus proche du contact (opposition) ou de la fermeture maximale (poing). */
 interface HandPeak {
@@ -706,6 +724,30 @@ interface HandPeak {
 // saute ou une image floue ne suffit pas ; une compensation qui accompagne tout le mouvement, si.
 const ISSUE_SHARE = 0.3,
   ISSUE_MIN_S = 0.2;
+
+// Main : départ (« zéro ») pris seulement main posée et immobile dans l'image : poignet qui bouge de moins de 12 % de la
+// taille de la main et taille apparente stable (écart max − min ≤ 25 %) sur la fenêtre de calibration (une main qui entre dans le cadre,
+// ou qui s'en approche, ne donne pas de zéro). Trou de détection > 0,4 s pendant la calibration : fenêtre reprise.
+const CALIB_POS = 0.12,
+  CALIB_SIZE = 0.25,
+  CALIB_GAP_MS = 400,
+  CALIB_HAND_MS = 800,
+  CALIB_HAND_LATE_MS = 3000;
+// Face de la main (paume / dos) vue dans l'image : décidée en 2D (palmSide2D, indépendant de la profondeur et de
+// l'étiquette du modèle), avec hystérésis : un changement de face n'est retenu qu'après 0,3 s ; une image isolée de
+// face opposée (alternance gauche / droite du modèle : les points sont alors placés en miroir) est du bruit.
+const FACE_MIN = 0.3,
+  FACE_HOLD_MS = 300;
+// Main au repos : immobile ≥ 0,8 s (variation de la mesure ≤ 25 % de l'amplitude visée : tremblement des points réels) → nouveau zéro (dérive de
+// posture, zéro pris un peu de travers) ; faux départ (immobile ≥ 1 s sans jamais atteindre l'amplitude minimale) :
+// retour au repos sans verdict.
+const STILL_MS = 800,
+  STILL_FALSE_MS = 1000,
+  STILL_TOL = 0.25;
+// Mesure en valeur absolue (poignet) : main immobile ≥ 3 s (+ 1 s par seconde de tenue prescrite) loin du zéro = c'est sa
+// position de repos (zéro pris pendant une extension tenue) → nouveau zéro, sans verdict.
+const STILL_LONG_MS = 3000;
+const LOST_MS = 1500;
 
 export class Tracker {
   forceSide: Side | null;
@@ -785,6 +827,16 @@ export class Tracker {
   ckRest: Record<string, number> = {};
   badPostureT = -1e9;
   restBad: Record<string, number> = {};
+  // main : face vue (hystérésis), image dont l'orientation est fiable, références du repos et de la répétition en cours
+  facing = { turned: false, ms: 0, ok: true };
+  restWrist: { x: number; y: number } | null = null;
+  repWrist: { x: number; y: number } | null = null;
+  restClose: number | null = null;
+  repClose: number | null = null;
+  /** Main au repos : [t, écart signé brut au zéro] des ~1,2 dernières secondes (immobilité). */
+  stillPts: [number, number][] = [];
+  /** Cadrage de la main à corriger avant la calibration. */
+  place: string | undefined = undefined;
 
   constructor(
     ex: TrackedExercise,
@@ -866,6 +918,7 @@ export class Tracker {
     if (this.issuesNow.length) st = { ...st, issues: this.issuesNow };
     if (this.invalid) st = { ...st, invalid: this.invalid };
     if (this.lastReject && t - this.lastReject.t < 2000) st = { ...st, rejected: this.lastReject.reason };
+    if (this.place && !this.base) st = { ...st, place: this.place };
     const q = metricOutOfPlane(this.spec.metric, input, this.side);
     return q && q.tiltDeg !== null ? { ...st, outOfPlane: q.outOfPlane, tiltDeg: q.tiltDeg } : st;
   }
@@ -886,6 +939,39 @@ export class Tracker {
     };
   }
 
+  /** Face de la main vue (paume / dos) par rapport au départ, avec hystérésis, et fiabilité de l'orientation de cette
+   *  image : étiquette du modèle différente de celle du départ, face 2D qui contredit l'état retenu (image isolée), ou
+   *  repère 3D dont la normale contredit la face vue en 2D → image non fiable pour les critères d'orientation. */
+  private updateFacing(p: Frame, dt: number): void {
+    const hb = this.hb,
+      h = p.hand;
+    const F = this.facing;
+    if (!hb || !h) return;
+    const ps = palmSide2D(h);
+    // face lisible en 2D : ligne des jointures assez large dans l'image (sinon main de profil : direction bruitée)
+    const clear = Math.abs(ps) >= FACE_MIN && knuckleRatio2D(h) >= 0.3;
+    const labelOk = !(p.label && hb.label && p.label !== hb.label);
+    let ok = labelOk;
+    if (hb.side2D && clear) {
+      const flipped = ps * hb.side2D < 0;
+      if (labelOk) {
+        if (flipped !== F.turned) {
+          F.ms += dt * 1000;
+          if (F.ms >= FACE_HOLD_MS) {
+            F.turned = flipped;
+            F.ms = 0;
+          }
+        } else F.ms = 0;
+      }
+      if (flipped !== F.turned) ok = false;
+    }
+    if (ok && clear && p.hand3) {
+      const f3 = handFrame3(p.hand3);
+      if (f3.ok && Math.abs(f3.n.z) > 0.3 && Math.sign(f3.n.z) !== Math.sign(ps)) ok = false;
+    }
+    F.ok = ok;
+  }
+
   /** Écarts à la cinématique de l'exercice sur l'image `p` (clés de consigne ; vide = image conforme). */
   frameIssues(input: PoseInput, side: Side): string[] {
     const p = input as Frame;
@@ -898,13 +984,21 @@ export class Tracker {
       const hb = this.hb;
       if (!hb) return out;
       const h = p.hand;
-      if (!isNil(V.wristMoveMax) && dist(h[0] as HandPt, hb.wrist) / hb.size > V.wristMoveMax) add('forearmStill');
+      // Avant-bras immobile : déplacement du poignet PENDANT la répétition, mesuré depuis la position de repos qui la
+      // précède (pas depuis la calibration : la main dérive lentement au fil de la série, ce n'est pas une faute)
+      const wRef = (this.state === 'moving' && this.repWrist) || hb.wrist;
+      if (!isNil(V.wristMoveMax) && dist(h[0] as HandPt, wRef) / hb.size > V.wristMoveMax) add('forearmStill');
       // 2D : la projection d'une main qui sort du plan de l'image change les distances apparentes → tolérance × 1,5 ;
       // main vue dans l'axe (pronation-supination) : fermeture non mesurable en 2D, critère seulement en 3D
       const closeTol = p.hand3 ? V.closeMax : V.hand === 'pronSup' ? undefined : (V.closeMax ?? 0) * 1.5;
-      if (!isNil(V.closeMax) && !isNil(closeTol) && Math.abs(closeOf(p) - hb.close) > closeTol)
+      const cRef = this.state === 'moving' && this.repClose !== null ? this.repClose : hb.close;
+      if (!isNil(V.closeMax) && !isNil(closeTol) && Math.abs(closeOf(p) - cRef) > closeTol)
         add(V.hand === 'wristFE' || V.hand === 'wristDev' ? 'fingersRelax' : 'fingersStill');
-      const f3 = p.hand3 ? handFrame3(p.hand3) : null;
+      // main retournée (dos vers la caméra au lieu de la paume, ou l'inverse), décidé en 2D avec hystérésis
+      if (this.facing.turned && !isNil(V.facingMin)) add('palmToCam');
+      // image dont l'orientation n'est pas fiable (chiralité qui alterne, points 3D en miroir de l'image) : aucun
+      // critère d'orientation 3D sur cette image (ni faute, ni conformité)
+      const f3 = p.hand3 && this.facing.ok ? handFrame3(p.hand3) : null;
       if (f3?.ok && hb.f3?.ok) {
         const m = handMotion(hb.f3, f3);
         const share = V.offAxisShare ?? 0.7;
@@ -922,7 +1016,7 @@ export class Tracker {
             add(V.hand === 'pronSup' ? 'fistToCam' : V.hand === 'wristDev' ? 'handFlatToCam' : 'handSideOn');
         }
         if (!isNil(V.facingMin) && towardCamera(f3.n) < V.facingMin) add('palmToCam');
-      } else {
+      } else if (this.facing.ok) {
         // 2D seule (ou points 3D dégénérés) : rotation de la main estimée par la largeur apparente des jointures
         const kr = knuckleRatio2D(h);
         if (!isNil(V.rollMax2D) && Math.abs(kr - hb.kr) > V.rollMax2D) add('forearmStill');
@@ -1004,6 +1098,74 @@ export class Tracker {
     }
   }
 
+  /** Main : durée (ms) et moyenne de l'écart brut au zéro sur la fin de la série d'images où la mesure varie de moins de
+   *  `tol` (main immobile). */
+  private stillSeg(tol: number): { ms: number; mean: number } {
+    const pts = this.stillPts;
+    if (pts.length < 4) return { ms: 0, mean: 0 };
+    const tEnd = (pts[pts.length - 1] as [number, number])[0];
+    let lo = Infinity,
+      hi = -Infinity,
+      sum = 0,
+      n = 0,
+      t0 = tEnd;
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const [ti, x] = pts[i] as [number, number];
+      const nlo = Math.min(lo, x),
+        nhi = Math.max(hi, x);
+      if (nhi - nlo > tol) break;
+      lo = nlo;
+      hi = nhi;
+      sum += x;
+      n++;
+      t0 = ti;
+    }
+    return n >= 4 ? { ms: tEnd - t0, mean: sum / n } : { ms: 0, mean: 0 };
+  }
+
+  /** Main immobile : nouveau zéro à la position actuelle (écart brut moyen `mean`) et nouvelle référence de la main. */
+  private rezero(p: Frame, side: Side, mean: number, cur3: Vec3 | null): void {
+    const s = this.spec;
+    const base = this.base as Base;
+    let b = base[side] + mean;
+    if (s.angular) b = ((b + 540) % 360) - 180;
+    base[side] = b;
+    if (cur3) this.base3 = cur3;
+    this.stillPts = [];
+    this.p = 0;
+    this.u = 0;
+    this.q = null;
+    this.lowT = 0;
+    this.lowAcc = 0;
+    this.lowQ = null;
+    const nb = this.handBase(p),
+      hb = this.hb;
+    if (nb && hb) {
+      hb.wrist = nb.wrist;
+      hb.close = nb.close;
+      hb.kr = nb.kr;
+      hb.size = nb.size;
+      hb.reach = nb.reach;
+      if (nb.f3?.ok && this.facing.ok && !this.facing.turned) hb.f3 = nb.f3;
+      this.restWrist = { ...nb.wrist };
+      this.restClose = nb.close;
+    }
+  }
+
+  /** Fin d'un mouvement sans verdict (faux départ, main perdue, nouveau zéro) : retour au repos. */
+  private abortMove(t: number): void {
+    this.state = 'rest';
+    this.peak = 0;
+    this.topSince = 0;
+    this.topOk = false;
+    this.lowStart = 0;
+    this.rv = {};
+    this.rvT = 0;
+    this.hPeak = null;
+    this.floor = null;
+    this.restT = t;
+  }
+
   private reject(reasons: string[], dur: number): void {
     const rec: RejectRecord = {
       reason: reasons[0] as string,
@@ -1021,10 +1183,13 @@ export class Tracker {
 
   private step(input: PoseInput, t: number): TrackStatus {
     const p = input as Frame;
+    const prevT = this.lastT;
     const dt = this.lastT ? Math.min(0.2, (t - this.lastT) / 1000) : 0;
     this.lastT = t;
     const s = this.spec;
     if (!this.side) this.side = this.forceSide || (p.hand ? 'R' : visibleSide(p));
+    // main perdue plus de 0,4 s : la fenêtre d'immobilité est reprise (le Tracker, lui, n'est jamais réinitialisé)
+    if (p.hand && prevT && t - prevT > CALIB_GAP_MS) this.stillPts = [];
 
     // Forme du mouvement comparée à la démonstration : suivie dès la première image (2 s d'observation avant de conclure)
     if (this.mm && !p.hand) this.mm.update(p, t, { progressing: this.state === 'moving' || t - this.lastRepT < 10000 });
@@ -1033,6 +1198,18 @@ export class Tracker {
     // Fenêtres mesurées en TEMPS (et non en nombre d'images) : même comportement à 30 images/s (ordinateur) qu'à 10–18
     // analyses/s (téléphone) — avant, 18 images à 10/s faisaient attendre 1,8 s et l'arrêt entre deux répétitions n'était plus vu.
     if (!this.base) {
+      // Main : pas de « zéro » tant que la main entière n'est pas dans l'image avec une marge (une main qui entre dans le
+      // cadre, ou coupée par un bord, donnerait une position de départ fausse) ; trou de détection : fenêtre reprise
+      if (p.hand) {
+        const place = p.view ? handFraming(p.hand, p.view.w, p.view.h) : null;
+        this.place = place ?? undefined;
+        if (place || (prevT && t - prevT > CALIB_GAP_MS)) {
+          this.calib = [];
+          this.calibBest = null;
+          this.calibT0 = 0;
+        }
+        if (place) return { phase: 'calibrating', progress: 0, reps: 0, holdSec: 0 };
+      }
       // position de départ exigée (« guard », ex. main ouverte) : pas de « zéro » pris sur un poing fermé
       if (s.guard) {
         const gv = metric(s.guard.m, p, this.side);
@@ -1049,14 +1226,23 @@ export class Tracker {
       if (!this.calibT0) this.calibT0 = t;
       for (const ck of s.checks || []) if (ck.rel) snap.checks[ck.m] = metric(ck.m, p, this.side);
       if (!p.hand) snap.leg = metric('legLen', p, null);
-      else snap.v3 = handDir3(s.metric, p); // direction 3D de départ (main filmée de biais)
+      else {
+        snap.v3 = handDir3(s.metric, p); // direction 3D de départ (main filmée de biais)
+        const w0 = p.hand[0] as HandPt;
+        snap.w = { x: w0.x, y: w0.y };
+        snap.sz = handSize2D(p.hand);
+        snap.lab = p.label ?? null;
+        snap.ps = palmSide2D(p.hand);
+      }
       this.calib.push(snap);
       // départ immobile : les 18 dernières images doivent être stables (sinon le « zéro » serait pris en plein mouvement) ;
       // après ~4 s sans stabilité, on calibre quand même sur les dernières images
       // fenêtre glissante la plus courte qui couvre ≥ 0,54 s avec ≥ 8 mesures (= 18 images à 30 images/s, comme avant)
-      while (this.calib.length > 8 && t - (this.calib[1] as Snap).t >= 540) this.calib.shift();
-      const full = this.calib.length >= 8 && t - (this.calib[0] as Snap).t >= 540; // fenêtre pleine : ≥ 0,54 s et ≥ 8 mesures
-      const late = t - this.calibT0 > 1450; // ~1,5 s sans stabilité
+      // main : fenêtre de 0,8 s (une extension tenue une demi-seconde au premier mouvement ne doit pas devenir le zéro)
+      const winMs = p.hand ? CALIB_HAND_MS : 540;
+      while (this.calib.length > 8 && t - (this.calib[1] as Snap).t >= winMs) this.calib.shift();
+      const full = this.calib.length >= 8 && t - (this.calib[0] as Snap).t >= winMs; // fenêtre pleine : ≥ 0,54 s et ≥ 8 mesures
+      const late = t - this.calibT0 > (p.hand ? CALIB_HAND_LATE_MS : 1450); // ~1,5 s sans stabilité (main : 3 s)
       const tol =
         s.calibTol ??
         (this.mode === 'hold'
@@ -1075,14 +1261,30 @@ export class Tracker {
         const m = v.reduce((a, b) => a + b, 0) / v.length;
         return Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length);
       };
-      if (full) {
+      // main : posée et immobile dans l'image (poignet fixe, taille apparente stable) sur toute la fenêtre
+      const posOk = ((): boolean => {
+        if (!p.hand) return true;
+        const ws = this.calib.filter((x) => x.w && x.sz);
+        if (ws.length < this.calib.length || !ws.length) return false;
+        const n = ws.length;
+        const mx = ws.reduce((a, x) => a + (x.w as { x: number }).x, 0) / n,
+          my = ws.reduce((a, x) => a + (x.w as { y: number }).y, 0) / n,
+          ms = ws.reduce((a, x) => a + (x.sz as number), 0) / n;
+        const spread = Math.max(...ws.map((x) => dist(x.w as { x: number; y: number }, { x: mx, y: my })));
+        const szs = ws.map((x) => x.sz as number);
+        return spread <= CALIB_POS * ms && Math.max(...szs) - Math.min(...szs) <= CALIB_SIZE * ms;
+      })();
+      if (full && posOk) {
         const d = sd('L');
-        if (!this.calibBest || d < this.calibBest.sd) this.calibBest = { sd: d, win: this.calib.slice() };
+        // main : fenêtre de repli seulement si la mesure y était presque stable (pas un mouvement lent)
+        const near = !p.hand || !Number.isFinite(d) || d * 2 <= 1.5 * tol;
+        if (near && (!this.calibBest || d < this.calibBest.sd)) this.calibBest = { sd: d, win: this.calib.slice() };
       }
-      const stable = full && (!Number.isFinite(sd('L')) || sd('L') * 2 <= tol);
+      const stable = full && posOk && (!Number.isFinite(sd('L')) || sd('L') * 2 <= tol);
       // sans moment parfaitement immobile : fenêtre la plus stable des ~1,5 premières secondes (le patient est en position de départ)
       if (full && !stable && late && this.calibBest) this.calib = this.calibBest.win;
-      if (full && (stable || late)) {
+      // main : jamais de « zéro » sur une fenêtre où la main bougeait dans l'image (pas de fenêtre de repli sans elle)
+      if (full && (stable || (late && (!p.hand || !!this.calibBest)))) {
         const avg = (f: (x: Snap) => number): number => this.calib.reduce((a, x) => a + f(x), 0) / this.calib.length;
         // angles : moyenne circulaire (179° et −179° → 180°, pas 0°)
         const cavg = (f: (x: Snap) => number): number =>
@@ -1106,6 +1308,19 @@ export class Tracker {
         const base: Base = { L: A((x) => x.L), R: A((x) => x.R), checks: {} };
         this.base = base;
         this.hb = this.handBase(p);
+        if (this.hb) {
+          // face vue au départ (paume / dos) et étiquette majoritaire du modèle : références de l'orientation
+          const pss = this.calib.map((x) => x.ps ?? 0);
+          const mps = pss.reduce((a, b) => a + b, 0) / (pss.length || 1);
+          this.hb.side2D = Math.abs(mps) >= FACE_MIN ? Math.sign(mps) : 0;
+          const labs = this.calib.map((x) => x.lab).filter((l): l is 'L' | 'R' => !!l);
+          const nL = labs.filter((l) => l === 'L').length;
+          this.hb.label = labs.length ? (nL * 2 > labs.length ? 'L' : nL * 2 < labs.length ? 'R' : null) : null;
+          this.facing = { turned: false, ms: 0, ok: true };
+          this.restWrist = { ...this.hb.wrist };
+          this.restClose = this.hb.close;
+        }
+        this.place = undefined;
         // tremblement mesuré au repos (en fraction de l'amplitude visée) : lissage adapté à la caméra et à la lumière
         const span = s.rel ? Math.abs(s.delta as number) * this.rom : Math.abs((s.to ?? 0) - (s.from ?? 0)) * this.rom;
         const sdv = sd(this.side || 'L');
@@ -1123,6 +1338,23 @@ export class Tracker {
     }
 
     const base = this.base;
+    if (p.hand) {
+      // main perdue longtemps (≥ 1,5 s : sortie du cadre, téléphone déplacé) : le mouvement en cours n'est pas jugé et les
+      // références de position (poignet, taille, doigts) sont reprises sur la main retrouvée ; le compte est conservé
+      if (prevT && t - prevT >= LOST_MS) {
+        if (this.state === 'moving') this.abortMove(t);
+        const nb = this.handBase(p);
+        if (nb && this.hb) {
+          this.hb.wrist = nb.wrist;
+          this.hb.size = nb.size;
+          this.hb.close = nb.close;
+          this.hb.kr = nb.kr;
+          this.restWrist = { ...nb.wrist };
+          this.restClose = nb.close;
+        }
+      }
+      this.updateFacing(p, dt);
+    }
     // Choix du côté : 'auto' = côté qui bouge le plus, sinon côté le plus visible
     let side = this.side;
     let v: number;
@@ -1258,6 +1490,14 @@ export class Tracker {
         this.guardMs = this.guardMs + dt * 1000;
       } else this.guardMs = 0;
     }
+    // main, mesure relative : écart signé brut au zéro (avant valeur absolue), pour juger l'immobilité et reprendre le zéro
+    let raw = NaN;
+    if (p.hand && s.rel && Number.isFinite(v)) {
+      raw = v - base[sideNow];
+      if (s.angular) raw = ((raw + 540) % 360) - 180;
+      this.stillPts.push([t, raw]);
+      while (this.stillPts.length && t - (this.stillPts[0] as [number, number])[0] > 1300) this.stillPts.shift();
+    }
     const { pr, to, d: dv } = prog(v, sideNow);
     if (!isNil(dv)) v = dv; // écart à la position de départ (degrés ou fraction) : c'est ce que voient le patient et l'IA
     // lissage dans le temps (≈ 0,12 s) : le tremblement des points ne crée ni fausse répétition ni fausse amplitude
@@ -1305,6 +1545,14 @@ export class Tracker {
           this.lowQ = null;
         }
       }
+      // Main au repos, immobile ≥ 0,8 s dans une posture conforme, mais pas exactement au zéro (zéro pris un peu de
+      // travers, avant-bras qui s'est réinstallé) : le repos actuel devient le zéro. Sans cela, une mesure en valeur
+      // absolue (poignet) qui ne redescend jamais sous ~10° laisse le compteur bloqué « en mouvement ».
+      if (p.hand && this.floor === null && P < 0.28 && t - this.badPostureT > STILL_MS) {
+        const st = this.stillSeg(STILL_TOL * Math.abs(s.delta as number) * this.rom);
+        if (st.ms >= STILL_MS && Math.abs(st.mean) > 0.04 * Math.abs(s.delta as number) * this.rom)
+          this.rezero(p, sideNow, st.mean, cur3);
+      }
     }
     if (this.p0 === null) {
       // progression de la position de départ réelle (chaque patient part d'un angle différent)
@@ -1342,9 +1590,22 @@ export class Tracker {
       this.rv = {};
       this.rvT = 0;
       this.hPeak = null;
+      // main : références de cette répétition = position de repos qui la précède (poignet, fermeture des doigts)
+      this.repWrist = this.restWrist ? { ...this.restWrist } : null;
+      this.repClose = this.restClose;
       // répétition qui part d'une posture fautive (ex. genoux pliés avant la montée sur pointes) : la faute est retenue
       for (const [cue, sec] of Object.entries(this.restBad)) if (sec >= 0.35) this.repFaults.add(cue);
       this.restBad = {};
+    }
+    if (this.state === 'rest' && p.hand) {
+      // position de repos récente (≈ 0,25 s) : référence du poignet et des doigts pour la répétition suivante (suit la
+      // main même quand le zéro de la mesure est un peu décalé : c'est le déplacement PENDANT la répétition qui compte)
+      const h0 = p.hand[0] as HandPt;
+      const kr = dt ? 1 - Math.exp(-dt / 0.25) : 1;
+      const rw = this.restWrist ?? h0;
+      this.restWrist = { x: rw.x + (h0.x - rw.x) * kr, y: rw.y + (h0.y - rw.y) * kr };
+      const c = closeOf(p);
+      this.restClose = (this.restClose ?? c) + (c - (this.restClose ?? c)) * kr;
     }
     if (this.state === 'rest' && this.hb && p.hand && P <= p0 + 0.1 * span0) {
       // main au repos : la référence suit lentement la posture (dérive au fil de la série), jamais pendant un mouvement
@@ -1352,6 +1613,8 @@ export class Tracker {
       if (nb) {
         const k = dt ? 1 - Math.exp(-dt / 1.5) : 0;
         const hb = this.hb;
+        // repère 3D de départ dégénéré (main de profil, points 3D écrasés) : on adopte le premier repère fiable du repos
+        if (!hb.f3?.ok && nb.f3?.ok && this.facing.ok && !this.facing.turned) hb.f3 = nb.f3;
         hb.wrist = { x: hb.wrist.x + (nb.wrist.x - hb.wrist.x) * k, y: hb.wrist.y + (nb.wrist.y - hb.wrist.y) * k };
         hb.close += (nb.close - hb.close) * k;
         hb.kr += (nb.kr - hb.kr) * k;
@@ -1367,6 +1630,22 @@ export class Tracker {
             kn = mix(hb.f3.w, nb.f3.w);
           hb.f3 = handFrame3FromAxes(u, kn) ?? hb.f3;
         }
+      }
+    }
+    // Main : faux départ (immobile ≥ 1 s sans jamais avoir atteint l'amplitude minimale : zéro un peu de travers, main
+    // qui s'est réinstallée) → nouveau zéro, retour au repos, sans verdict ni consigne
+    if (this.state === 'moving' && p.hand && s.rel && this.peak < this.pMin && Math.max(this.peak, P) < 0.5) {
+      const st = this.stillSeg(STILL_TOL * Math.abs(s.delta as number) * this.rom);
+      if (st.ms >= STILL_FALSE_MS) {
+        this.rezero(p, sideNow, st.mean, cur3);
+        this.abortMove(t);
+      }
+    }
+    if (this.state === 'moving' && p.hand && s.rel && s.absRel) {
+      const st = this.stillSeg(STILL_TOL * Math.abs(s.delta as number) * this.rom);
+      if (st.ms >= STILL_LONG_MS + 1000 * (s.holdTop || 0)) {
+        this.rezero(p, sideNow, st.mean, cur3);
+        this.abortMove(t);
       }
     }
     if (this.state === 'moving') {
@@ -1417,6 +1696,11 @@ export class Tracker {
             if (cur3) this.base3 = cur3;
           }
           if (s.rel && !s.absRel) this.p = 0;
+          else if (p.hand && s.rel) {
+            // mesure en valeur absolue (poignet) : le repos où la main s'est arrêtée devient le nouveau zéro (écart signé)
+            const st = this.stillSeg(STILL_TOL * Math.abs(s.delta as number) * this.rom);
+            if (st.ms >= 400) this.rezero(p, sideNow, st.mean, cur3);
+          }
         }
       } else this.lowStart = 0;
       // Doigts / pouce (opposition, poing, ouverture du pouce) : le patient enchaîne les contacts en rouvrant la main plus ou
