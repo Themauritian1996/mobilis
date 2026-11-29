@@ -13,7 +13,9 @@
 //     première image analysée et ne revient pas pendant la série ;
 //  5. une seule boucle : cadence d'analyse ≤ plafond, pas plus de rappels requestAnimationFrame à la 2e série qu'à la 1re
 //     (plus de boucles orphelines des schémas animés) ;
-//  6. « Annuler » pendant le compte à rebours ramène à l'écran de préparation.
+//  6. « Annuler » pendant le compte à rebours ramène à l'écran de préparation ;
+//  7. mouvement refusé (squat exécuté en 0,65 s, pose simulée à partir du schéma de l'exercice) : compteur à 0,
+//     consigne précise affichée, AUCUN message positif (cue « good » / « great »), « non valides » dans le bilan de série.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -80,6 +82,10 @@ function model(kind) {
       if (kind === 'hand') {
         const lm = hand();
         return { landmarks: [lm], worldLandmarks: [lm.map((p) => ({ x: (p.x - 0.5) * 0.1, y: (p.y - 0.5) * 0.1, z: 0 }))], handedness: [[{ categoryName: 'Right', score: 0.95 }]] };
+      }
+      if (kind === 'pose' && window.__poseFn) {
+        const lm = window.__poseFn(performance.now());
+        return { landmarks: [lm], worldLandmarks: [lm.map((p) => ({ x: (p.x - 0.5) * 1, y: (p.y - 0.5) * 1, z: 0 }))] };
       }
       return { landmarks: [], worldLandmarks: [] };
     },
@@ -245,6 +251,58 @@ try {
     ok(n2 <= n1, 'série relancée : pas de boucle d’animation supplémentaire', `${n1} → ${n2} rappels requestAnimationFrame par image`);
     const s3 = await st(page);
     ok(!s3.prep, '2e série : pas d’indicateur de préparation pendant la série');
+    ok(errors.length === 0, 'aucune erreur dans la page', errors.slice(0, 2).join(' | '));
+    await ctx.close();
+  }
+
+  console.log('Mouvement refusé (squat exécuté en 0,65 s) : consigne précise, aucun message positif, bilan « non valides »');
+  {
+    const { ctx, page, errors } = await open('squat', { place: false });
+    await page.evaluate(async () => {
+      const K = await import('/js/v2/vision/figure/kinematics.js');
+      const { EXERCISES } = await import('/js/v2/domains/rehab/data/exercises.js');
+      const fig = EXERCISES.squat.fig;
+      const [A, B] = fig.frames;
+      const lm = (prm) => {
+        const j = K.pose(fig, prm);
+        const L = new Array(33).fill(null).map(() => ({ x: 0, y: 0, visibility: 1 }));
+        const set = (i, p, dx = 0, dy = 0) => { L[i] = { x: (p[0] + dx) / 240, y: (p[1] + dy) / 200, visibility: 1 }; };
+        set(0, j.head, 8, 0); set(7, j.head, -2, 0); set(8, j.head, -1, 0);
+        set(11, j.shoulder); set(12, j.shoulder, 1, 0); set(13, j.elbow); set(14, j.elbow2); set(15, j.wrist); set(16, j.wrist2);
+        set(23, j.pelvis); set(24, j.pelvis, 1, 0); set(25, j.knee); set(26, j.knee2); set(27, j.ankle); set(28, j.ankle2);
+        set(29, j.ankle, -4, 3); set(30, j.ankle2, -4, 3); set(31, j.toe); set(32, j.toe2);
+        return L;
+      };
+      window.__fastAt = null;
+      window.__t0 = performance.now();
+      // 4 s immobile (calibration), puis un aller-retour de 0,5 s, puis immobile
+      window.__poseFn = (now) => {
+        const dt = now - window.__t0 - 4000;
+        if (dt < 0 || dt > 650) return lm(A);
+        const x = dt < 325 ? dt / 325 : (650 - dt) / 325;
+        return lm(K.interpParams(A, B, x));
+      };
+      // historique de la consigne affichée
+      window.__cues = [];
+      const cue = document.querySelector('.train .cue');
+      new MutationObserver(() => window.__cues.push({ cls: cue.querySelector('span')?.className || '', txt: cue.textContent || '' })).observe(cue, { subtree: true, childList: true, characterData: true, attributes: true });
+    });
+    await page.click('.train [data-t="go"]');
+    await page.waitForFunction(() => !document.querySelector('.train .bignum') && !document.querySelector('.train [data-t="end"]').hidden, null, { timeout: 10000 });
+    await page.evaluate(() => { window.__t0 = performance.now() - 1500; });
+    await sleep(6500);
+    const r = await page.evaluate(() => ({
+      cnt: document.querySelector('#cnt').textContent,
+      cues: window.__cues.filter((c) => c.txt.trim()),
+    }));
+    const bad = r.cues.filter((c) => c.cls === 'bad' && !/Position de départ/.test(c.txt));
+    ok(r.cnt === '0', 'mouvement refusé : le compteur reste à 0', `compteur = ${r.cnt}`);
+    ok(bad.length > 0, 'mouvement refusé : consigne précise affichée', bad[0] ? bad[0].txt.trim() : 'aucune consigne');
+    ok(!r.cues.some((c) => c.cls === 'good'), 'mouvement refusé : aucun message positif affiché', r.cues.filter((c) => c.cls === 'good').map((c) => c.txt).join(' | '));
+    await page.click('.train [data-t="end"]');
+    await page.waitForSelector('.sheet [data-t="invalid-note"]', { timeout: 5000 }).catch(() => {});
+    const note = await page.evaluate(() => document.querySelector('.sheet [data-t="invalid-note"]')?.textContent?.replace(/\s+/g, ' ').trim() || '');
+    ok(/^[1-9]\d* non valides/.test(note), 'bilan de série : nombre de mouvements non valides affiché', note);
     ok(errors.length === 0, 'aucune erreur dans la page', errors.slice(0, 2).join(' | '));
     await ctx.close();
   }

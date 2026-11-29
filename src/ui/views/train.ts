@@ -2235,8 +2235,18 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     const others = validSets().length > 0;
     const bg = document.createElement('div');
     bg.className = 'sheet-bg';
+    // mouvements non valides (non comptés) : on dit lesquels et pourquoi plutôt que « rien de détecté » seul
+    const ext = sum as SetSummary & { invalid?: number; rejected?: Record<string, number> };
+    const reasons = Object.entries(ext.rejected || {})
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([k]) => `<span class="chip neg">${esc(cueText(k))}</span>`)
+      .join('');
+    const invalidNote = ext.invalid
+      ? `<div data-t="invalid-note" class="row wrap" style="gap:6px;margin:0 0 16px"><b class="neg">${ext.invalid}</b> <span>${t('invalidReps')}</span> ${reasons}</div>`
+      : '';
     bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div><span class="eyebrow">${t('set')} ${T.set + 1}/${totalSets}</span><h3 style="margin-top:4px">${t('noRepsTitle')}</h3>
-      <p style="margin:8px 0 16px">${t('noRepsMsg')}</p>
+      <p style="margin:8px 0 ${ext.invalid ? '8px' : '16px'}">${t('noRepsMsg')}</p>${invalidNote}
       <div class="stack" style="gap:8px"><button class="btn" data-e="manual">${t('noRepsManual')}</button><button class="btn soft" data-e="redo">${icon('flip', 16)} ${t('redoSet')}</button><button class="btn ghost" data-e="leave">${t(others ? 'finishEx' : 'noRepsLeave')}</button></div></div>`;
     root.appendChild(bg);
     const e = (k: string): HTMLElement => bg.querySelector<HTMLElement>(`[data-e="${k}"]`) as HTMLElement;
