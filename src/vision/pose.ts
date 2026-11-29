@@ -2,6 +2,7 @@
 // pixels et dessin du squelette. Les métriques et le compteur de répétitions sont dans rep-tracker.ts.
 import { CONFIG } from '../../www/js/config.js';
 import { delegates, poseColors } from './overlay.ts';
+import { SegmentCalibrator, trueLengths, type TrueLengths, type V3 } from './out-of-plane.ts';
 
 /** Point normalisé renvoyé par MediaPipe (0–1 dans l'image). */
 export interface NormLandmark {
@@ -26,6 +27,7 @@ export type FrameSource = CanvasImageSource & { readonly readyState?: number };
 
 interface PoseResult {
   landmarks?: NormLandmark[][];
+  worldLandmarks?: V3[][];
 }
 
 /** Partie de l'API MediaPipe (chargée dynamiquement) utilisée ici. */
@@ -39,6 +41,7 @@ interface MediaPipeModule {
 }
 
 let landmarker: PoseLandmarkerLike | null = null;
+let lastWorld: readonly V3[] | null = null;
 const noop = (): void => undefined;
 
 export async function loadPose(onStatus: (s: LoadStatus) => void = noop): Promise<PoseLandmarkerLike> {
@@ -79,8 +82,28 @@ export async function loadPose(onStatus: (s: LoadStatus) => void = noop): Promis
 export function detect(src: FrameSource, ts: number): NormLandmark[] | null {
   if (!landmarker || (src.readyState !== undefined && src.readyState !== null && src.readyState < 2)) return null;
   const res = landmarker.detectForVideo(src, ts);
+  const w = res?.worldLandmarks?.[0];
+  lastWorld = w && w.length === 33 ? w : null;
   return res && res.landmarks && res.landmarks[0] ? res.landmarks[0] : null;
 }
+
+/** worldLandmarks (mètres, centrés sur les hanches) de la dernière détection, ou null. */
+export const lastWorldLandmarks = (): readonly V3[] | null => lastWorld;
+
+/** Sources 3D d'une image (ADR 0010) pour le Tracker et les métriques : worldLandmarks, z normalisés, longueurs vraies
+ *  (si la calibration debout `cal` est prête ; elle est nourrie par cette fonction à chaque image). */
+export function depthFor(
+  lm: readonly NormLandmark[],
+  w: number,
+  h: number,
+  world: readonly V3[] | null = lastWorld,
+  cal?: SegmentCalibrator | null,
+): { world: readonly V3[] | null; lmz: readonly (number | null)[]; seg: TrueLengths | null } {
+  if (cal) cal.add(lm, w, h);
+  const seg = cal?.ready ? trueLengths(lm, w, h, cal.ratios()) : null;
+  return { world, lmz: lm.map((l) => (typeof l.z === 'number' ? l.z : null)), seg };
+}
+export { SegmentCalibrator };
 
 // ---------- Points et utilitaires ----------
 const IDX = {
@@ -109,6 +132,8 @@ const IDX = {
 
 /** Nom d'un point du corps (côté gauche : suffixe L, droit : R). */
 export type BodyKey = keyof typeof IDX;
+/** Indice MediaPipe de chaque point nommé. */
+export const BODY_INDEX: Readonly<Record<BodyKey, number>> = IDX;
 /** Points du corps en pixels, indexés par nom. */
 export type BodyPx = Record<BodyKey, PxPoint>;
 

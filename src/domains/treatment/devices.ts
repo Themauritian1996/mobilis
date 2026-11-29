@@ -8,6 +8,15 @@
 import type { Assessment, AssessmentId, PatientId } from '../../core/types/clinical.ts';
 import type { IsoDateTime } from '../../core/types/common.ts';
 import { angleBetween, LM, planeRatio, type Pt } from '../../vision/goniometry.ts';
+import {
+  interiorOf,
+  robustAngle,
+  segmentOf,
+  withOutOfPlane,
+  type OutOfPlaneConfig,
+  type TrueLengths,
+  type V3,
+} from '../../vision/out-of-plane.ts';
 import devicesJson from './data/assistive-devices.json';
 import type { DeviceKind, Side, TreatmentAction } from './types.ts';
 
@@ -305,6 +314,11 @@ export interface ElbowFrame {
   readonly lm: readonly { readonly x: number; readonly y: number; readonly z?: number; readonly visibility?: number }[];
   readonly w: number;
   readonly h: number;
+  /** (option) worldLandmarks MediaPipe : angle 3D vrai si le bras sort du plan de la caméra (ADR 0010). */
+  readonly world?: readonly (V3 | null | undefined)[] | null;
+  /** (option) longueurs vraies des segments (pixels), calibration debout. */
+  readonly seg?: TrueLengths | null;
+  readonly oop?: Partial<OutOfPlaneConfig> | null;
 }
 
 export interface ElbowSample {
@@ -313,6 +327,10 @@ export interface ElbowSample {
   readonly visibility: number;
   readonly upperArmPx: number;
   readonly forearmPx: number;
+  /** Bras trop incliné hors du plan de la caméra (> 25° par défaut) : mesure à refaire de profil (ADR 0010). */
+  readonly outOfPlane?: boolean;
+  /** Inclinaison hors plan estimée (°), si des sources 3D sont fournies. */
+  readonly tiltDeg?: number | null;
 }
 
 const MIN_VIS = 0.5;
@@ -334,7 +352,22 @@ export function elbowFlexion(f: ElbowFrame, side: Side): ElbowSample | null {
   const upper = Math.hypot(u.x, u.y);
   const fore = Math.hypot(w.x, w.y);
   if (upper < 1 || fore < 1) return null;
-  return { flexionDeg: 180 - angleBetween(u, w), visibility: v, upperArmPx: upper, forearmPx: fore };
+  const base = { flexionDeg: 180 - angleBetween(u, w), visibility: v, upperArmPx: upper, forearmPx: fore };
+  if (!f.world && !f.seg) return base;
+  // correction hors plan : angle 3D (worldLandmarks) / raccourcissement apparent, sinon angle 2D inchangé
+  const src = { world: f.world ?? null, z: f.lm.map((l) => l.z ?? null), lengths: f.seg ?? null };
+  const ie = LM.el[side];
+  const r = robustAngle(
+    [segmentOf(u, ie, LM.sh[side], src), segmentOf(w, ie, LM.wr[side], src)],
+    interiorOf,
+    withOutOfPlane(f.oop),
+  );
+  return {
+    ...base,
+    ...(r.method === 'raw' ? {} : { flexionDeg: 180 - r.deg }),
+    outOfPlane: r.outOfPlane,
+    tiltDeg: r.tiltDeg,
+  };
 }
 
 /** Vue : l'angle du coude n'est fiable qu'en vue de profil (bras dans le plan sagittal, assistive-devices.json). */

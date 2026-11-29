@@ -216,7 +216,7 @@ function shoulderFlex(f: RomFrame, side: Side): RomResult | null {
   const base = { deg: d2, vis: minVis(sh, el, hip), draw: { c: sh, a: hip, b: el } };
   // hors plan : amplitude = angle 3D tronc–bras (élévation), signe (avant / arrière) donné par l'image
   const r = robustAt(f, sh, LM.sh[side], hip, LM.hip[side], el, LM.el[side]);
-  return r ? { ...base, deg: (d2 < 0 ? -1 : 1) * r.deg, ...oopFields(r) } : base;
+  return r ? { ...base, deg: r.method === 'raw' ? d2 : (d2 < 0 ? -1 : 1) * r.deg, ...oopFields(r) } : base;
 }
 // Abduction d'épaule (vue de face) : même angle dans le plan frontal, positif quand le bras s'éloigne du corps.
 function shoulderAbd(f: RomFrame, side: Side): RomResult | null {
@@ -231,7 +231,7 @@ function shoulderAbd(f: RomFrame, side: Side): RomResult | null {
   const d2 = signedToward(u, v, out);
   const base = { deg: d2, vis: minVis(sh, el, hip, sh2), draw: { c: sh, a: hip, b: el } };
   const r = robustAt(f, sh, LM.sh[side], hip, LM.hip[side], el, LM.el[side]);
-  return r ? { ...base, deg: (d2 < 0 ? -1 : 1) * r.deg, ...oopFields(r) } : base;
+  return r ? { ...base, deg: r.method === 'raw' ? d2 : (d2 < 0 ? -1 : 1) * r.deg, ...oopFields(r) } : base;
 }
 // Rotation externe d'épaule, coude au corps fléchi à 90° (vue de face). Le mouvement est dans le plan horizontal : de face l'avant-bras
 // pointe vers la caméra (raccourci en 2D). Deux estimations :
@@ -295,7 +295,7 @@ function elbowAngle(f: RomFrame, side: Side): RomResult | null {
     draw: { c: el, a: { x: el.x + (el.x - sh.x), y: el.y + (el.y - sh.y) }, b: wr },
   };
   const r = robustAt(f, el, LM.el[side], sh, LM.sh[side], wr, LM.wr[side]);
-  return r ? { ...base, deg: 180 - r.deg, ...oopFields(r) } : base;
+  return r ? { ...base, deg: r.method === 'raw' ? base.deg : 180 - r.deg, ...oopFields(r) } : base;
 }
 // Poignet : angle entre l'avant-bras (coude → poignet, pose) et l'axe de la main (poignet → base du majeur, points 0 → 9 de la main ;
 // sinon poignet → milieu index/auriculaire de la pose). Avant-bras à plat, paume vers le bas, main dépassant du bord (vue de profil) :
@@ -354,7 +354,7 @@ function hipFlex(f: RomFrame, side: Side): RomResult | null {
     draw: { c: hip, a: { x: hip.x + (hip.x - sh.x), y: hip.y + (hip.y - sh.y) }, b: kn },
   };
   const r = robustAt(f, hip, LM.hip[side], sh, LM.sh[side], kn, LM.kn[side]);
-  return r ? { ...base, deg: 180 - r.deg, ...oopFields(r) } : base;
+  return r ? { ...base, deg: r.method === 'raw' ? base.deg : 180 - r.deg, ...oopFields(r) } : base;
 }
 // Genou : flexion = 180° − angle intérieur hanche–genou–cheville ; extension = déficit d'extension (0° = jambe tendue).
 function kneeAngle(f: RomFrame, side: Side): RomResult | null {
@@ -368,7 +368,7 @@ function kneeAngle(f: RomFrame, side: Side): RomResult | null {
     draw: { c: kn, a: { x: kn.x + (kn.x - hip.x), y: kn.y + (kn.y - hip.y) }, b: an },
   };
   const r = robustAt(f, kn, LM.kn[side], hip, LM.hip[side], an, LM.an[side]);
-  return r ? { ...base, deg: 180 - r.deg, ...oopFields(r) } : base;
+  return r ? { ...base, deg: r.method === 'raw' ? base.deg : 180 - r.deg, ...oopFields(r) } : base;
 }
 // Cheville, fente genou au mur : inclinaison du tibia (cheville → genou) par rapport à la verticale, positive vers l'avant (sens du pied).
 // Mesure en charge (« weight-bearing lunge test »), ≠ dorsiflexion goniométrique sans charge (AAOS 20°).
@@ -381,7 +381,7 @@ function ankleLunge(f: RomFrame, side: Side): RomResult | null {
   const base = { deg, vis: minVis(kn, an), draw: { c: an, a: { x: an.x, y: an.y - 1 }, b: kn } };
   // hors plan : inclinaison 3D du tibia par rapport à la verticale, signe (vers l'avant) donné par l'image
   const r = robustAt(f, an, LM.an[side], kn, LM.kn[side], null, null);
-  return r ? { ...base, deg: (deg < 0 ? -1 : 1) * r.deg, ...oopFields(r) } : base;
+  return r ? { ...base, deg: r.method === 'raw' ? deg : (deg < 0 ? -1 : 1) * r.deg, ...oopFields(r) } : base;
 }
 // Rotation cervicale (vue de face). Lacet de la tête estimé par le décalage horizontal du nez par rapport au milieu des oreilles,
 // rapporté à la largeur des épaules : le bout du nez est ≈ 0,30 × largeur des épaules en avant de l'axe des oreilles

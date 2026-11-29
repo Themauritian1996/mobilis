@@ -199,6 +199,30 @@ describe('robustesse à l’inclinaison hors plan (générateur synthétique, pe
   });
 });
 
+describe('suivi des exercices (rep-tracker) : mêmes corrections', () => {
+  it('coude et genou : métrique corrigée avec les worldLandmarks, inchangée sans eux', async () => {
+    const { toPx, depthFor, SegmentCalibrator: Cal } = await import('./pose.ts');
+    const { metric, metricOutOfPlane } = await import('./rep-tracker.ts');
+    const cal = new Cal();
+    for (let i = 0; i < 10; i++) {
+      const r = renderPose({});
+      depthFor(r.landmarks, r.cam.w, r.cam.h, r.world, cal);
+    }
+    const at = (t: number, withDepth: boolean) => {
+      const r = renderPose({ shoulderElevDeg: 45, elbowFlexDeg: 90, hipFlexDeg: 60, kneeFlexDeg: 60, bodyYawDeg: t });
+      const px = toPx(r.landmarks, r.cam.w, r.cam.h);
+      const f = withDepth ? { ...px, ...depthFor(r.landmarks, r.cam.w, r.cam.h, r.world, cal) } : px;
+      return { elbow: metric('elbow', f, 'L'), knee: metric('knee', f, 'L'), q: metricOutOfPlane('elbow', f, 'L') };
+    };
+    expect(at(0, true).elbow).toBe(at(0, false).elbow);
+    expect(Math.abs(at(30, true).elbow - 90)).toBeLessThanOrEqual(5);
+    expect(Math.abs(at(30, false).elbow - 90)).toBeGreaterThan(5);
+    expect(Math.abs(at(30, true).knee - 120)).toBeLessThanOrEqual(5);
+    expect(at(40, true).q?.outOfPlane).toBe(true);
+    expect(at(0, false).q).toBeNull();
+  });
+});
+
 describe('caméra par défaut', () => {
   it('focale cohérente (≈ 69° de champ horizontal)', () => {
     expect((2 * Math.atan(DEFAULT_CAMERA.w / 2 / DEFAULT_CAMERA.f) * 180) / Math.PI).toBeCloseTo(69, 0);

@@ -32,7 +32,7 @@ import {
 } from '../../../domains/treatment/index.ts';
 import { speak } from '../../../platform/speech.ts';
 import { projectLandmarks } from '../../../vision/overlay.ts';
-import { detect, drawSkeleton, loadPose, type NormLandmark } from '../../../vision/pose.ts';
+import { detect, drawSkeleton, lastWorldLandmarks, loadPose, type NormLandmark } from '../../../vision/pose.ts';
 import { profile } from '../../app-state.ts';
 import { esc } from '../../components/html.ts';
 import { icon } from '../../components/icons.ts';
@@ -315,7 +315,7 @@ export async function renderDevices(ctx: FeatureRouteContext): Promise<void> {
         cue('nobody', t('cueNoBody'), 5000);
         return;
       }
-      const frame = { lm, w: vw, h: vh };
+      const frame = { lm, w: vw, h: vh, world: lastWorldLandmarks() };
       const sample = elbowFlexion(frame, S.arm);
       drawSkeleton(g, projectLandmarks(lm, vw, vh, W, H, 'cover'), W, H, new Set([11, 12, 13, 14, 15, 16]), mirror);
       sampler.add(performance.now(), sample);
@@ -325,6 +325,13 @@ export async function renderDevices(ctx: FeatureRouteContext): Promise<void> {
         return;
       }
       if (viewOf(frame) === 'frontal') cue('profile', t('cueProfile'), 7000);
+      // bras incliné hors du plan de la caméra : l'angle 2D serait faux, on n'enregistre pas (ADR 0010)
+      if (sample.outOfPlane) {
+        sampler.add(performance.now(), null);
+        cue('parallel', t('cueParallel'), 7000);
+        val.textContent = `${num(sample.flexionDeg)}°`;
+        return;
+      }
       val.textContent = `${num(sample.flexionDeg)}°`;
       const est = sampler.estimate();
       if (est && !est.stable) cue('still', t('cueStill'), 8000);
