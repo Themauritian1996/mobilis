@@ -54,6 +54,25 @@ export function similar(a: unknown, b: unknown): boolean {
   return n / Math.max(A.size, B.size) > 0.7;
 }
 
+/**
+ * Verdict LOCAL d'une répétition (compteur de l'app). Même forme que `RepVerdict` du domaine (domains/rehab/coach-context.ts) :
+ * ce service n'importe pas les domaines, la compatibilité est structurelle.
+ */
+export interface LiveRepVerdict {
+  n: number;
+  status: 'valid' | 'partial' | 'rejected';
+  romPct?: number | null | undefined;
+  durSec?: number | null | undefined;
+  reason?: string | null | undefined;
+  faults?: readonly string[] | undefined;
+}
+
+/** Résultat du contrôle local d'un texte du coach (voir `verifyCoachText` du domaine). */
+export interface LiveVerified {
+  ok: boolean;
+  text: string;
+}
+
 /** Contexte de l'exercice envoyé au modèle. */
 export interface LiveContext {
   ex?: ViewedExercise | null | undefined;
@@ -64,12 +83,24 @@ export interface LiveContext {
   painLimit: number | string;
   steps: string[];
   keys: string[];
+  /**
+   * Fiche exacte de l'exercice + règles de fond (texte prérédigé par ui/compat/live.ts d'après la bibliothèque) : si présente,
+   * elle remplace « Correct technique / Key points » et le modèle ne doit rien affirmer au-delà.
+   */
+  brief?: string | undefined;
+  /** Contrôle local du texte renvoyé (autre exercice, conseil interdit, félicitation d'une répétition refusée…). */
+  verify?: ((text: string, last: LiveRepVerdict | null) => LiveVerified) | undefined;
 }
 
 function systemPrompt(c: LiveContext): string {
   return `You are a live musculoskeletal rehab coach supervised by a physiatrist, watching the patient through their phone's front camera (the image may be mirrored).
-Exercise: ${c.exercise}. Condition: ${c.condition}. Target: ${c.target}. Pain limit during exercise: ${c.painLimit}/10.
-Correct technique: ${c.steps.join(' ')} Key points: ${c.keys.join('; ')}.
+${
+  c.brief
+    ? c.brief
+    : `Exercise: ${c.exercise}. Condition: ${c.condition}. Target: ${c.target}. Pain limit during exercise: ${c.painLimit}/10.
+Correct technique: ${c.steps.join(' ')} Key points: ${c.keys.join('; ')}.`
+}
+${c.brief ? `Condition: ${c.condition}. Target: ${c.target}. Pain limit during exercise: ${c.painLimit}/10.\n` : ''}LOCAL COUNTER: the app counts repetitions with its own validity check and reports it in each CHECK ("Local counter"). It is authoritative: NEVER praise, congratulate or call good a repetition the counter marks PARTIAL or REJECTED; say instead, in a few words, what to fix according to the reason given. Praise only valid repetitions.
 When you get a "CHECK" message, look at the latest video frame and reply with ONE very short spoken sentence (max 12 words) about the movement TECHNIQUE: the single most important correction you can actually see (use the technique steps and key points above), or, if the form is right, a short varied encouragement. NEVER repeat or rephrase an idea from the "last remarks" listed in the CHECK: say something new.
 VISIBILITY: the CHECK says "Hand/Body visible and tracked by the app: yes/no". If yes, NEVER mention visibility, framing, or ask the patient to show/move/step back; the app's tracker is right, not your impression of the image. Only if it says no, briefly ask them to bring it back into view.
 Camera: ${planeText(c)}.
@@ -101,6 +132,33 @@ export interface LiveEventInfo {
   fault?: string;
   subject?: string;
   sec?: number | null;
+  /**
+   * Verdict du compteur local pour un évènement 'rep' (voir `LiveCoach.repVerdict`). Priorité : `status` explicite, sinon
+   * `rejected: true`, sinon `full === false` → partielle, sinon valide. Aucun seuil n'est recalculé ici.
+   */
+  status?: 'valid' | 'partial' | 'rejected';
+  rejected?: boolean;
+  full?: boolean;
+  /** Raison lisible (anglais) d'une répétition partielle / rejetée. */
+  reason?: string;
+  /** Durée de la répétition (s). */
+  dur?: number;
+}
+
+/** Verdict local d'un évènement 'rep' (seul le drapeau du suivi compte). */
+export function verdictOfInfo(i: LiveEventInfo): LiveRepVerdict {
+  const status = i.status ?? (i.rejected ? 'rejected' : i.full === false ? 'partial' : 'valid');
+  return {
+    n: i.n ?? 0,
+    status,
+    romPct: i.romPct ?? null,
+    durSec: i.dur ?? null,
+    reason:
+      status === 'valid'
+        ? null
+        : i.reason || (i.romPct !== null && i.romPct !== undefined ? `range reached ${i.romPct}% of target` : null),
+    faults: i.faults ?? [],
+  };
 }
 
 export type LiveEventKind = 'rep' | 'fault' | 'lost' | 'back';
@@ -121,6 +179,12 @@ export interface LiveOptions {
 
 export interface LiveCoach {
   event(kind: LiveEventKind, info?: LiveEventInfo): void;
+  /**
+   * Reçoit le verdict du compteur local pour une répétition (équivalent de `event('rep', …)` avec un verdict explicite).
+   * Le coach ne félicite jamais une répétition 'partial' / 'rejected' : le verdict est ajouté au CHECK, et si le modèle est en
+   * train de parler quand un verdict négatif arrive, sa parole est coupée et un nouveau CHECK part aussitôt.
+   */
+  repVerdict(v: LiveRepVerdict): void;
   stop(): void;
 }
 
@@ -182,6 +246,9 @@ export function startLiveCoach(o: LiveOptions): LiveCoach {
     snapSend: ((fromEvent: boolean) => boolean) | null = null,
     drop = false;
   const remarks: string[] = []; // dernières remarques du coach (2 gardées) : on interdit de les répéter
+  const verdicts: LiveRepVerdict[] = []; // verdicts du compteur local (série en cours)
+  const lastVerdict = (): LiveRepVerdict | null => verdicts[verdicts.length - 1] ?? null;
+  let speakingUntil = 0; // fin estimée de la parole déjà programmée
   const cv = document.createElement('canvas');
   primeAudio();
 
@@ -212,8 +279,10 @@ export function startLiveCoach(o: LiveOptions): LiveCoach {
   const isPaused = (): boolean => !!state().paused;
   const evText = (e: LiveEvent): string => {
     const i = e.info || {};
-    if (e.kind === 'rep')
-      return `Rep ${i.n ?? '?'} just completed${i.romPct !== undefined && i.romPct !== null ? `, reached ${i.romPct}% of the target range` : ''}${(i.faults || []).length ? `, faults: ${(i.faults as string[]).join(', ')}` : ', no fault'}`;
+    if (e.kind === 'rep') {
+      const v = verdictOfInfo(i);
+      return `Rep ${i.n ?? '?'} just completed (local counter: ${v.status.toUpperCase()}${v.reason ? `, ${v.reason}` : ''})${i.romPct !== undefined && i.romPct !== null ? `, reached ${i.romPct}% of the target range` : ''}${(i.faults || []).length ? `, faults: ${(i.faults as string[]).join(', ')}` : ', no fault'}${v.status === 'valid' ? '' : '. Do NOT praise it'}`;
+    }
     if (e.kind === 'fault') return `The app just measured a fault: ${i.fault}`;
     if (e.kind === 'lost')
       return `The app lost the ${i.subject || 'subject'} for ${i.sec !== undefined && i.sec !== null ? i.sec + 's' : 'a moment'}`;
@@ -233,11 +302,14 @@ export function startLiveCoach(o: LiveOptions): LiveCoach {
         ? `Holding ${s.holdSec}s of ${s.target}s.`
         : `Rep ${s.reps || 0} of ${s.target}.`;
     const last = s.lastRomPct !== undefined && s.lastRomPct !== null ? ` Last rep range: ${s.lastRomPct}%.` : '';
+    const vd = verdicts.length
+      ? ` Local counter: ${verdicts.filter((v) => v.status === 'valid').length} valid, ${verdicts.filter((v) => v.status === 'partial').length} partial, ${verdicts.filter((v) => v.status === 'rejected').length} rejected; last repetition ${(verdicts[verdicts.length - 1] as LiveRepVerdict).status.toUpperCase()}.`
+      : '';
     const ev = evs.length ? ` Events since last check: ${evs.map(evText).join('; ')}.` : '';
     const rem = remarks.length
       ? ` Your last remarks (do NOT repeat or rephrase them): ${remarks.map((r) => `"${r}"`).join(' | ')}.`
       : '';
-    return `CHECK. ${subj} visible and tracked by the app: ${tracked ? 'yes' : 'NO'}. ${tracked ? 'Never talk about visibility or framing.' : 'Briefly ask the patient to bring it back into view.'} Phase: ${s.phase || 'unknown'}. Paused: ${s.paused ? 'yes' : 'no'}. ${prog}${last}${f}${ev}${rem} Reply with ONE new short sentence (max 12 words), informal register.`;
+    return `CHECK. ${subj} visible and tracked by the app: ${tracked ? 'yes' : 'NO'}. ${tracked ? 'Never talk about visibility or framing.' : 'Briefly ask the patient to bring it back into view.'} Phase: ${s.phase || 'unknown'}. Paused: ${s.paused ? 'yes' : 'no'}. ${prog}${last}${vd}${f}${ev}${rem} Reply with ONE new short sentence (max 12 words), informal register.`;
   };
 
   // --- lecture du PCM 16 bits 24 kHz (tampon anti-saccades dans audio.js) ---
@@ -246,6 +318,7 @@ export function startLiveCoach(o: LiveOptions): LiveCoach {
     const lead = pushLive(b64);
     setLiveTalking(true);
     clearTimeout(endTimer || undefined);
+    speakingUntil = Date.now() + Math.max(0, lead) * 1000 + 150;
     endTimer = setTimeout(() => setLiveTalking(false), Math.max(0, lead) * 1000 + 150);
   }
 
@@ -265,11 +338,28 @@ export function startLiveCoach(o: LiveOptions): LiveCoach {
     e.kind === 'back' ||
     (e.kind === 'rep' &&
       !!(
+        verdictOfInfo(e.info || {}).status !== 'valid' ||
         (e.info?.faults || []).length ||
         (e.info?.romPct !== undefined && e.info?.romPct !== null && e.info.romPct < 85)
       ));
   function event(kind: LiveEventKind, info?: LiveEventInfo): void {
     if (stopped || isPaused()) return;
+    if (kind === 'rep') {
+      const v = verdictOfInfo(info || {});
+      verdicts.push(v);
+      if (verdicts.length > 40) verdicts.shift();
+      if (v.status !== 'valid') {
+        // le modèle parle encore (réponse au CHECK précédent, probablement un encouragement) : on la coupe, la suite tiendra compte du verdict
+        if (busy || Date.now() < speakingUntil) {
+          drop = true;
+          stopAll({ fade: true, kind: 'live' });
+          setLiveTalking(false);
+          busy = false;
+          text = '';
+          o.onText('', 'drop');
+        }
+      }
+    }
     events.push({ kind, info, t: Date.now() });
     events = events.slice(-4);
     schedule();
@@ -417,8 +507,11 @@ export function startLiveCoach(o: LiveOptions): LiveCoach {
           endLiveTurn();
           const t = text.trim();
           text = '';
-          if (t) {
-            if (remark(t)) o.onText(t, true);
+          if (t && !drop) {
+            // contrôle local du texte (autre exercice, conseil interdit, félicitation d'une répétition refusée) : légende seulement
+            const v = o.context.verify ? o.context.verify(t, lastVerdict()) : { ok: true, text: t };
+            if (!v.ok) o.onText('', 'drop');
+            else if (remark(v.text)) o.onText(v.text, true);
             else o.onText('', 'drop');
           } // même idée que la remarque précédente : on ne la ré-affiche pas
           schedule();
@@ -470,21 +563,31 @@ export function startLiveCoach(o: LiveOptions): LiveCoach {
     snapSend = (): boolean => {
       if (stopped || pending || isPaused()) return false;
       const d = frame(448);
-      if (!d) return false;
+      if (!d && imageConsent()) return false; // sans consentement : coach fondé sur les mesures seules (pas d'image)
       pending = true;
       const evs = events;
       events = [];
       lastCheck = Date.now();
       sent++;
       lastHadIssue = evs.some(isIssue) || (state().faults || []).length > 0;
-      geminiDirect(key, sys, [{ text: checkText(evs) }, { inline_data: { mime_type: 'image/jpeg', data: d } }], 60)
+      geminiDirect(
+        key,
+        sys,
+        d
+          ? [{ text: checkText(evs) }, { inline_data: { mime_type: 'image/jpeg', data: d } }]
+          : [{ text: checkText(evs) }],
+        60,
+      )
         .then((r) => {
           if (stopped || isPaused() || !r) return;
-          const show = remark(r);
+          // ici le texte passe par la voix de l'appareil : le contrôle local le filtre AVANT qu'il soit dit
+          const v = o.context.verify ? o.context.verify(r, lastVerdict()) : { ok: true, text: r };
+          if (!v.ok) return;
+          const show = remark(v.text);
           if (show) {
-            o.onText(r, true);
+            o.onText(v.text, true);
             setLiveTalking(true);
-            speakAI(r, { interrupt: true, force: true });
+            speakAI(v.text, { interrupt: true, force: true });
             setTimeout(() => setLiveTalking(false), 2500);
           }
         })
@@ -509,6 +612,16 @@ export function startLiveCoach(o: LiveOptions): LiveCoach {
   connect();
   return {
     event,
+    repVerdict(v: LiveRepVerdict): void {
+      event('rep', {
+        n: v.n,
+        status: v.status,
+        romPct: v.romPct ?? null,
+        faults: [...(v.faults || [])],
+        ...(v.reason ? { reason: v.reason } : {}),
+        ...(v.durSec !== null && v.durSec !== undefined ? { dur: v.durSec } : {}),
+      });
+    },
     stop() {
       stopped = true;
       clearTimers();

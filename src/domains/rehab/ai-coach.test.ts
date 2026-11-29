@@ -101,6 +101,27 @@ describe('coach précis (IA simulée)', () => {
     expect(results[0]).toMatchObject({ kind: 'fix', cue: 'trunk', seen: 'dos penché' });
   });
 
+  it('compteur local : pas d’encouragement après une répétition partielle / rejetée, texte non fondé filtré', async () => {
+    const ok = make({ cue: 'none', confidence: 1, say: 'Excellent, continue!' });
+    await ok.coach.review(null, { status: 'partial', reason: 'range reached 40%' });
+    expect(ok.results).toHaveLength(0);
+    expect(String(ok.askJSON.mock.calls[0]?.[2][0]?.['text'])).toContain(
+      'Local counter verdict for this repetition: PARTIAL',
+    );
+    // verdict transmis séparément (API repVerdict), puis répétition suivante valide : l'encouragement redevient possible
+    const sep = make({ cue: 'none', confidence: 1, say: 'Belle exécution' });
+    sep.coach.repVerdict({ n: 1, status: 'rejected', reason: 'wrong movement' });
+    await sep.coach.review(null, {});
+    expect(sep.results).toHaveLength(0);
+    sep.coach.repVerdict({ n: 2, status: 'valid' });
+    await sep.coach.review(null, {});
+    expect(sep.results).toHaveLength(1);
+    // numéro de répétition inventé : jamais dit
+    const inv = make({ cue: 'none', confidence: 1, say: 'La huitième répétition était top' });
+    await inv.coach.review(null, {});
+    expect(inv.results).toHaveLength(0);
+  });
+
   it('la caméra a déjà dit la faute : silence ; deux erreurs : état « error » ; arrêt : « off »', async () => {
     const dup = make({ cue: 'trunk', confidence: 1 });
     await dup.coach.review(null, { faults: ['trunk'] });

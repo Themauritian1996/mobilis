@@ -7,6 +7,8 @@
 import { t } from '../../../www/js/i18n.js';
 import * as P from '../../../www/js/program.js';
 import { localComment } from '../../../www/js/coach.js';
+import { tr } from '../../core/i18n/engine.ts';
+import { exerciseByName, verdictFromRepRecord } from './coach-context.ts';
 
 /** Dose d'un exercice (séries × répétitions, ou maintien). */
 export interface DoseLike {
@@ -42,6 +44,12 @@ export interface RepDetail {
   dur: number;
   faults: string[];
   meas?: { romPct: number } | null;
+  /** Répétition complète (vs partielle) selon le suivi. */
+  full?: boolean;
+  /** Statut / refus explicite du suivi (s'il en expose un) : voir `verdictFromRepRecord`. */
+  status?: string;
+  rejected?: boolean;
+  reason?: string;
 }
 
 /** Bilan d'une série, tel que rendu par le suivi ou construit pour le mode guidé / la saisie manuelle. */
@@ -135,12 +143,14 @@ export interface SetDataInput {
   totalSets: number;
   moveOk: number | null;
   aiNotes?: readonly string[] | null;
+  /** Côté travaillé ('right' | 'left'), si l'exercice se fait d'un côté. */
+  side?: string | null;
 }
 /** Données de la série envoyées au coach (local ou IA). */
 export function setSummaryData(i: SetDataInput): Record<string, unknown> {
   const { sum } = i;
   const faults = sortedFaults(sum);
-  const reps = (sum.reps_detail || []).slice(-12);
+  const allReps = (sum.reps_detail || []).slice(-40);
   return {
     kind: 'set',
     exercise: i.exercise,
@@ -159,7 +169,20 @@ export function setSummaryData(i: SetDataInput): Record<string, unknown> {
     set: i.set + 1,
     totalSets: i.totalSets,
     movementMatchesDemoPct: i.moveOk,
-    perRep: reps.map((r) => ({ n: r.n, rangePct: r.meas?.romPct, sec: r.dur, faults: r.faults })),
+    // TOUTES les répétitions de la série (le coach IA vérifie qu'il ne cite que des répétitions qui existent)
+    perRep: allReps.map((r) => {
+      const v = verdictFromRepRecord(r);
+      return {
+        n: r.n,
+        status: v.status,
+        rangePct: r.meas?.romPct,
+        sec: r.dur,
+        faults: r.faults,
+        ...(v.reason ? { reason: v.reason } : {}),
+      };
+    }),
+    exerciseId: exerciseByName(i.exercise, (e) => tr(e.name as never)),
+    ...(i.side ? { side: i.side } : {}),
     liveCoachRemarks: (i.aiNotes || []).slice(-4),
     ...(sum.plane === 'guided' || sum.manual ? { techniqueNotAnalysed: true } : {}),
   };
