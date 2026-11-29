@@ -89,8 +89,13 @@ jobs:
         run: bash scripts/fetch-model.sh
       - name: Build web
         run: npm run build
-      - name: Parité www ↔ dist
-        run: npm run test:parity
+      - name: Copie de référence v1.15 (main)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: _ref-main
+      - name: Parité v1.15 (main/www) ↔ dist
+        run: MOBILIS_BASE="$GITHUB_WORKSPACE/_ref-main/www" npm run test:parity
       - name: Tests e2e v1.15 sur dist
         run: npm run test:e2e:dist
 
