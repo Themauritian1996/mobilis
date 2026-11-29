@@ -4,7 +4,7 @@ Toutes les modifications notables de Mobilis sont consignées dans ce fichier.
 
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le versionnement suit [SemVer](https://semver.org/lang/fr/).
 
-## [2.0.0-dev.0] — en cours (branche `dev-v2`)
+## [2.0.0] — en cours (branche `dev-v2`)
 
 ### Ajouté
 
