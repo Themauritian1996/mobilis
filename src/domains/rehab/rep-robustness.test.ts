@@ -31,7 +31,10 @@ interface FrameMod {
   label?: 'L' | 'R';
   mirror3d?: boolean;
 }
-type Phase = { kind: 'rest' | 'rep'; dur: number };
+interface Phase {
+  kind: 'rest' | 'rep';
+  dur: number;
+}
 
 /** Série simulée à 18 images/s (cadence d'analyse de la main dans l'app) : `pose(k, i)` = options du générateur pour
  *  l'avancement k (0 = repos, 1 = sommet) ; `mod(t, i)` = défauts de l'image i (temps t en s). */

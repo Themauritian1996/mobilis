@@ -123,6 +123,7 @@ import { esc, sleep } from '../components/html.ts';
 import { icon, IC } from '../components/icons.ts';
 import { toast } from '../components/toast.ts';
 import { mountCoachBadge } from '../components/coach-badge.ts';
+import { CueArbiter } from '../cue-arbiter.ts';
 import { mountFigs, figSvg, figureBlock } from '../components/figures.ts';
 
 /** Séance du jour (créée au besoin). */
@@ -284,6 +285,10 @@ interface StepState {
   faults?: unknown;
   guard?: boolean;
   outOfPlane?: boolean;
+  /** Écarts à la cinématique de l'exercice sur cette image (clés de consigne). */
+  issues?: string[];
+  /** Main : cadrage à corriger avant la calibration (clé de consigne). */
+  place?: string;
 }
 
 export { doseText };
@@ -1181,7 +1186,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     $('[data-t="replace"]').hidden = true;
     $('.place-ai').hidden = true;
     $('[data-t="place-ai"]').hidden = !placeKey();
-    showCue('');
+    showCue('', '', true);
     renderPlace(Pl, null, 'wait');
     resetTrack();
     T.lastSt = null;
@@ -1450,13 +1455,38 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
         `<span class="plane-badge">${icon(pl === 'hand' ? 'hand' : pl === 'side' ? 'side' : 'front', 14)} ${t('plane' + k)} · ${t('plane' + k + 'D')}</span>`;
     } else $('#pbadge').innerHTML = '';
   }
-  function showCue(text: string | null | undefined, kind?: string): void {
+  // Une consigne cohérente à la fois (src/ui/cue-arbiter.ts) : une faute / un rejet / un placement reste affiché un
+  // minimum de temps, aucun message positif pendant une faute, pas d'alternance rouge / vert à chaque image.
+  // `force` : remise à zéro (nouvelle série, pause, fin de série).
+  const cueArb = new CueArbiter();
+  let cueWake: ReturnType<typeof setTimeout> | undefined;
+  cleanup.push(() => clearTimeout(cueWake));
+  function paintCue(text: string, kind: string): void {
     const c = $('.cue');
     c.hidden = !text;
     const sp = c.querySelector('span');
     if (!sp) return;
-    sp.textContent = text || '';
-    sp.className = kind || '';
+    sp.textContent = text;
+    sp.className = kind;
+  }
+  function showCue(text: string | null | undefined, kind?: string, force = false): void {
+    const now = performance.now();
+    if (force) {
+      clearTimeout(cueWake);
+      cueArb.cur = { text: '', kind: '' };
+      paintCue(text || '', kind || '');
+      if (text) cueArb.request(text, kind, now);
+      return;
+    }
+    const r = cueArb.request(text, kind, now);
+    if (r.show) paintCue(r.show.text, r.show.kind);
+    if (r.wakeMs !== undefined) {
+      clearTimeout(cueWake);
+      cueWake = setTimeout(() => {
+        const w = cueArb.tick(performance.now());
+        if (w.show) paintCue(w.show.text, w.show.kind);
+      }, r.wakeMs + 20);
+    }
   }
   function center(html?: string, kind = ''): void {
     const c = $('.center-msg');
@@ -1468,7 +1498,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
   function setup(): void {
     $('.bottom').hidden = false;
     setLabel();
-    showCue('');
+    showCue('', '', true);
     center('');
     {
       const c = root.querySelector<HTMLElement>('#cnt');
@@ -1783,9 +1813,12 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
         romFactor: dose.romFactor,
         onCue: (k: string) => {
           if (cue(k)) {
-            showCue(cueText(k), k === 'holdIt' || k === 'depth' ? '' : 'bad');
+            const txt = cueText(k);
+            showCue(txt, k === 'holdIt' || k === 'depth' ? '' : 'bad');
             recentFaults.set(k, performance.now());
-            setTimeout(() => showCue(''), 2200);
+            setTimeout(() => {
+              if ($('.cue span').textContent === txt) showCue('');
+            }, 2200);
           }
         },
         // Mouvement non valide : non compté (onRep n'est PAS appelé). La consigne précise est dite et affichée (onCue vient
@@ -1885,7 +1918,10 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
         T.kfP = st.progress || 0;
         T.kfT = performance.now();
       }
-      if (st.phase === 'calibrating') showCue(t(handEx ? 'calibratingHand' : 'calibrating'));
+      if (st.phase === 'calibrating' && st.place) {
+        // main pas entièrement dans l'image : on le dit, et le « zéro » n'est pas pris tant que ce n'est pas corrigé
+        showCue(st.place.startsWith('pl_') ? t(st.place) : cueText(st.place), 'bad');
+      } else if (st.phase === 'calibrating') showCue(t(handEx ? 'calibratingHand' : 'calibrating'));
       else if ([t('calibrating'), t('calibratingHand')].includes($('.cue span').textContent ?? '')) showCue('');
       if (dose.type === 'hold') {
         $('#cnt').textContent = String(Math.floor(st.holdSec || 0));
@@ -1979,10 +2015,20 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
           return true;
         }
         T.wrongHandT = 0;
-        // main qui sort de l'image : points extrapolés, mesures fausses → on ne compte pas ces images
-        if (!handInFrame(hd.lm, 0.04)) return true;
-        const st: StepState = tk.update({ hand: handPx(hd.lm, V.fw, V.fh), hand3: hd.world || null }, now);
+        // main qui sort de l'image : points extrapolés, mesures fausses → on ne compte pas ces images (avant la
+        // calibration, le Tracker les reçoit : il vérifie le cadrage et demande de montrer toute la main)
+        if (tk.calibrated && !handInFrame(hd.lm, 0.04)) return true;
+        const st: StepState = tk.update(
+          { hand: handPx(hd.lm, V.fw, V.fh), hand3: hd.world || null, view: { w: V.fw, h: V.fh }, label: hd.label },
+          now,
+        );
         T.lastSt = st;
+        if (st.issues?.length && st.phase === 'moving') cueArb.fault(performance.now()); // pas de félicitation
+        if (st.place && now - lastWarn > 4000) {
+          lastWarn = now;
+          const pk = st.place;
+          speak(pk.startsWith('pl_') ? t(pk) : cueText(pk), { interrupt: true });
+        }
         hud(st);
         // condition de l'exercice non respectée (opposition du pouce faite poing fermé) : ces mouvements ne comptent pas → on le dit
         const gk: string | undefined = st.guard ? (tk.spec.guard as { cue?: string } | undefined)?.cue : undefined;
@@ -2094,7 +2140,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     b.classList.toggle('on', on);
     if (on) {
       const was = stopLive();
-      showCue('');
+      showCue('', '', true);
       clearOverlay(); // en pause : la vidéo en direct, sans squelette figé
       center(
         `<div class="rest-box"><span class="eyebrow">${t('pausedLbl')}</span><p class="small" style="opacity:.8;margin:6px 0 14px">${t('pausedD')}</p><button class="btn sm" data-t="resume">${icon('play', 16)} ${t('resume')}</button></div>`,
@@ -2119,7 +2165,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     loop.stop();
     cam.send('stop');
     clearOverlay();
-    showCue('');
+    showCue('', '', true);
     const sum = (T.tracker as TrackerT).summary() as SetSummary;
     const pl = planeFor(setIdx());
     const empty = isEmptySet(sum);

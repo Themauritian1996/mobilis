@@ -1506,9 +1506,8 @@ export class Tracker {
       } else this.guardMs = 0;
     }
     // main, mesure relative : écart signé brut au zéro (avant valeur absolue), pour juger l'immobilité et reprendre le zéro
-    let raw = NaN;
     if (p.hand && s.rel && Number.isFinite(v)) {
-      raw = v - base[sideNow];
+      let raw = v - base[sideNow];
       if (s.angular) raw = ((raw + 540) % 360) - 180;
       this.stillPts.push([t, raw]);
       while (this.stillPts.length && t - (this.stillPts[0] as [number, number])[0] > 1300) this.stillPts.shift();
