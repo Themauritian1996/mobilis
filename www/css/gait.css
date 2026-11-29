@@ -119,3 +119,30 @@
   #app { max-width: none; padding: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .gait-cap .gc-bar i { transition: none; } }
+
+/* Résumé d'abord (écran de résultats) et sections dépliables : lisibilité sur téléphone */
+.gc-head { margin: 0 0 var(--s3); }
+.gc-summary { margin-top: var(--s3); }
+.gc-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0 0 var(--s3); }
+.gc-tile { border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px 10px; background: var(--surface); min-width: 0; }
+.gc-tile:first-child { grid-column: 1 / -1; background: var(--brand-soft); color: var(--brand-ink); }
+.gc-tile dt { font-size: var(--fs-xs); color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+.gc-tile:first-child dt { color: inherit; }
+.gc-tile dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.gc-tile dd b { font-size: var(--fs-lg); } .gc-tile dd small { display: block; font-size: var(--fs-sm); }
+.gc-q-low dd b { color: var(--neg); } .gc-q-medium dd b { color: var(--warn); } .gc-q-high dd b { color: var(--pos); }
+.gc-sum-h { font-size: var(--fs-md); margin: var(--s3) 0 4px; }
+.gc-dsum, .gc-fsum { list-style: none; padding: 0; margin: 0; }
+.gc-dsum li { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.gc-dsum-name { flex: 1 1 auto; min-width: 0; font-size: var(--fs-sm); }
+.gc-fsum li { padding: 5px 0; border-bottom: 1px solid var(--line); }
+.gc-fold { margin: 0; border-bottom: 1px solid var(--line); }
+.gc-fold > summary { display: flex; align-items: center; gap: 8px; min-height: 48px; cursor: pointer; list-style: none; }
+.gc-fold > summary::-webkit-details-marker { display: none; }
+.gc-fold > summary h2 { font-size: var(--fs-lg); margin: 0; flex: 1 1 auto; }
+.gc-fold > summary::after { content: '▾'; color: var(--muted); }
+.gc-fold[open] > summary::after { content: '▴'; }
+.gc-fold-body { padding-bottom: var(--s3); }
+.gc-delta[data-all="0"] tr.nsig { display: none; }
+.gc-showall { margin-top: var(--s3); min-height: 44px; }
+.gc-delta th small { font-weight: 400; }

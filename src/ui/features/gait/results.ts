@@ -18,6 +18,7 @@ import {
   findingViews,
   insufficientFindings,
   jointCharts,
+  keyMeasures,
   jointPhaseTable,
   spatioRows,
   speedSummary,
@@ -28,8 +29,10 @@ import {
   estimatesSection,
   findingsSection,
   jointPhaseSection,
+  fold,
   qualitySection,
   spatioSection,
+  summarySection,
 } from './sections.ts';
 import { exportJson, exportPdf } from './export.ts';
 import { mountAnnotations } from '../patients/annotations-ui.ts';
@@ -41,14 +44,22 @@ const kv = (k: string, v: string): string => (v ? `<div><dt>${esc(k)}</dt><dd>${
 
 /** En-tête : date, vues, conditions de capture (aide technique, chaussures/prothèse, vitesse, consigne, modification). */
 function headerCard(a: Assessment): string {
+  return `<div class="gc-head"><div class="row wrap" style="gap:6px"><span class="chip ink">${esc(a.kind === 'prosthetic_gait' ? t('kind_prosthetic') : t('kind_gait'))}</span><span class="chip">${esc(dateLabel(a.performedAt, loc()))}</span><span class="chip">${esc(t('engine', { v: a.engineVersion ?? '–' }))}</span></div></div>`;
+}
+
+/** Conditions de capture (aide technique, chaussures/prothèse, vitesse, consigne, modification) : section dépliable. */
+function conditionsSection(a: Assessment): string {
   const c = a.conditions ?? {};
   const views = (a.views ?? []).map((v) => viewLabel(fromCoreView(v))).join(' · ');
   const foot = c['footwear'] ? t(`foot_${c['footwear']}`) : '';
   const prost = c['prosthesisLevel']
     ? `${t(`lvl_${c['prosthesisLevel']}`)} — ${c['prosthesisSide'] === 'R' ? t('side_right') : t('side_left')}`
     : '';
-  return `<div class="card gc-head"><div class="row wrap" style="gap:6px"><span class="chip ink">${esc(a.kind === 'prosthetic_gait' ? t('kind_prosthetic') : t('kind_gait'))}</span><span class="chip">${esc(dateLabel(a.performedAt, loc()))}</span><span class="chip">${esc(t('engine', { v: a.engineVersion ?? '–' }))}</span></div>
-    <dl class="gc-kv">${kv(t('f_views'), views)}${kv(t('f_height'), c['heightCm'] ? `${c['heightCm']} cm` : '')}${kv(t('f_affected'), c['affectedSide'] ? t(`aff_${c['affectedSide']}`) : '')}${kv(t('f_device'), c['assistiveDevice'] ? t(`dev_${c['assistiveDevice']}`) : '')}${kv(t('f_footwear'), foot)}${kv(t('f_prosthesis'), prost)}${kv(t('f_speed'), c['speed'] ? t(`spd_${c['speed']}`) : '')}${kv(t('f_instruction'), c['instruction'] ?? '')}${kv(t('f_modification'), c['modification'] ?? '')}</dl></div>`;
+  return fold(
+    'cond',
+    t('sec_conditions'),
+    `<dl class="gc-kv">${kv(t('f_views'), views)}${kv(t('f_height'), c['heightCm'] ? `${c['heightCm']} cm` : '')}${kv(t('f_affected'), c['affectedSide'] ? t(`aff_${c['affectedSide']}`) : '')}${kv(t('f_device'), c['assistiveDevice'] ? t(`dev_${c['assistiveDevice']}`) : '')}${kv(t('f_footwear'), foot)}${kv(t('f_prosthesis'), prost)}${kv(t('f_speed'), c['speed'] ? t(`spd_${c['speed']}`) : '')}${kv(t('f_instruction'), c['instruction'] ?? '')}${kv(t('f_modification'), c['modification'] ?? '')}</dl>`,
+  );
 }
 
 function customSection(a: Assessment): string {
@@ -60,7 +71,11 @@ function customSection(a: Assessment): string {
         `<tr><th scope="row">${esc(metricLabel(id.split(':')[0] ?? id))}${id.includes(':') ? ` <small class="muted">(${esc(id.endsWith(':R') ? t('side_right') : t('side_left'))})</small>` : ''}</th><td class="num"><b>${esc(String(m.value))}</b> ${esc(m.unit)}</td><td class="small muted">${esc(t('conf_short'))} ${Math.round(m.confidence * 100)} %</td></tr>`,
     )
     .join('');
-  return `<section class="gc-sec" aria-labelledby="gc-h-custom"><h2 id="gc-h-custom">${esc(t('sec_custom'))}</h2><div class="gc-scroll"><table class="gc-table"><tbody>${rows}</tbody></table></div></section>`;
+  return fold(
+    'custom',
+    t('sec_custom'),
+    `<div class="gc-scroll"><table class="gc-table"><tbody>${rows}</tbody></table></div>`,
+  );
 }
 
 export async function renderResults(ctx: FeatureRouteContext): Promise<void> {
@@ -121,6 +136,8 @@ export async function renderResults(ctx: FeatureRouteContext): Promise<void> {
 
   root.innerHTML = `<section class="screen gc-screen gc-results"><div class="topbar"><button class="icon-btn" data-go="${esc(backHref)}" aria-label="${esc(t('back'))}">${icon('back', 20)}</button><h1>${esc(t('res_title'))}</h1></div>
     ${banner()}${headerCard(a)}
+    ${summarySection(keyMeasures(analyses, locale), determinantViews(r.determinants, L, locale), findings)}
+    ${conditionsSection(a)}
     ${qualitySection(analyses)}
     ${spatioSection(spatioRows(analyses, locale), speedSummary(analyses, locale))}
     ${determinantsSection(determinantViews(r.determinants, L, locale))}
@@ -130,7 +147,7 @@ export async function renderResults(ctx: FeatureRouteContext): Promise<void> {
     ${prosth ? findingsSection(prosthViews, insufficientFindings(prosth.deviations).length, 'sec_prosthetic') : ''}
     ${estimatesSection(estimateViews(analyses, locale))}
     ${customSection(a)}
-    <section class="gc-sec" aria-labelledby="gc-h-annot"><h2 id="gc-h-annot">${esc(t('sec_annotations'))}</h2><div data-a="annots"></div></section>
+    ${fold('annot', t('sec_annotations'), '<div data-a="annots"></div>')}
     ${actions}
     <p class="gc-disclaimer small muted">${esc(r.disclaimer)}</p></section>`;
 

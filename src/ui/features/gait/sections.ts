@@ -20,6 +20,7 @@ import {
   type FindingView,
   type JointChartData,
   type JointPhaseTable,
+  type KeyMeasures,
   type MetricCell,
   type OverlayChart,
   type SpatioRow,
@@ -41,6 +42,58 @@ import {
 
 const sec = (id: string, title: string, body: string, extra = ''): string =>
   `<section class="gc-sec" aria-labelledby="gc-h-${id}"${extra}><h2 id="gc-h-${id}">${esc(title)}</h2>${body}</section>`;
+
+/** Section dépliable (<details>) : le titre reste un h2, le contenu est replié par défaut. */
+export const fold = (id: string, title: string, body: string, meta = '', open = false): string =>
+  `<details class="gc-sec gc-fold" id="gc-s-${id}"${open ? ' open' : ''}><summary><h2 id="gc-h-${id}">${esc(title)}</h2>${meta ? `<span class="gc-fold-meta small muted">${esc(meta)}</span>` : ''}</summary><div class="gc-fold-body">${body}</div></details>`;
+
+// ---------------------------------------------------------------------------------------------------- Résumé d'abord
+const tile = (label: string, value: string, sub = '', cls = ''): string =>
+  `<div class="gc-tile ${cls}"><dt>${esc(label)}</dt><dd><b>${esc(value)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</dd></div>`;
+
+/**
+ * Résumé : les cinq mesures clés (vitesse en % de la norme, cadence, longueur de pas G/D, symétrie, qualité), les six
+ * déterminants (affecté / préservé / incertain) et les défauts retenus. Le reste est déplié à la demande.
+ */
+export function summarySection(
+  km: KeyMeasures,
+  determinants: readonly DeterminantView[],
+  findings: readonly FindingView[],
+): string {
+  const speedSub = km.speed
+    ? km.speed.pctOfNorm !== null
+      ? `${km.speed.pctOfNorm} % ${t('norm_ofNorm')}`
+      : t('norm_none')
+    : '';
+  const step =
+    km.stepLength.L || km.stepLength.R ? `${km.stepLength.L?.text ?? '–'} / ${km.stepLength.R?.text ?? '–'}` : '–';
+  const tiles = [
+    tile(metricLabel('gait_speed'), km.speed ? `${km.speed.text} m/s` : '–', speedSub),
+    tile(metricLabel('cadence'), km.cadence ? `${km.cadence.text} ${t('unit_cadence')}` : '–'),
+    tile(`${metricLabel('step_length')} ${t('side_L')} / ${t('side_R')}`, `${step} m`),
+    tile(metricLabel('symmetry_index_step_length'), km.symmetry ? `${km.symmetry.text} %` : '–'),
+    tile(t('sum_quality'), t(`conf_${km.quality}`), '', `gc-q-${km.quality}`),
+  ].join('');
+  const dets = determinants
+    .map(
+      (d) =>
+        `<li class="${statusClass(d.status)}"><span class="gc-det-n" aria-hidden="true">${d.n}</span><span class="gc-dsum-name">${esc(d.name)}</span>${statusChip(d.status)}</li>`,
+    )
+    .join('');
+  const found = findings.length
+    ? `<ul class="gc-fsum">${findings
+        .map(
+          (f) =>
+            `<li><span class="gc-fsum-name">${esc(f.name)}</span> <span class="chip ${f.status === 'probable' ? 'neg' : 'warn'}">${esc(t(`fst_${f.status}`))}</span> <span class="chip">${esc(sideLabel(f.side))}</span>${f.estimate ? ` ${estimateTag()}` : ''}</li>`,
+        )
+        .join('')}</ul>`
+    : `<p class="small">${esc(t('find_none'))}</p>`;
+  return `<section class="gc-sec gc-summary" aria-labelledby="gc-h-sum"><h2 id="gc-h-sum">${esc(t('sum_title'))}</h2>
+    <dl class="gc-tiles">${tiles}</dl>
+    <h3 class="gc-sum-h">${esc(t('sec_determinants'))}</h3><ul class="gc-dsum">${dets}</ul>
+    <h3 class="gc-sum-h">${esc(t('sum_findings'))}</h3>${found}
+    <p class="small muted">${esc(t('sum_more'))}</p></section>`;
+}
 
 // ---------------------------------------------------------------------------------------------------- Qualité
 export function qualitySection(analyses: readonly GaitAnalysis[]): string {
@@ -66,7 +119,7 @@ export function qualitySection(analyses: readonly GaitAnalysis[]): string {
       ${v.warnings.length ? `<details><summary>${esc(t('q_warnings', { n: v.warnings.length }))}</summary><ul>${v.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></details>` : ''}</article>`,
     )
     .join('');
-  return sec(
+  return fold(
     'quality',
     t('sec_quality'),
     `<p class="row wrap" style="gap:8px"><span>${esc(t('q_confidence'))}</span> ${confidenceChip(conf.level)}</p>
@@ -106,7 +159,7 @@ export function spatioSection(rows: readonly SpatioRow[], speed: MetricCell | nu
       return `<tr>${label}${cellHtml(r.L, false)}${cellHtml(r.R, false)}</tr>`;
     })
     .join('');
-  return sec(
+  return fold(
     'spatio',
     t('sec_spatio'),
     `${hero}<div class="gc-scroll"><table class="gc-table"><caption class="sr-only">${esc(t('sec_spatio'))}</caption>
@@ -139,7 +192,7 @@ export function determinantsSection(list: readonly DeterminantView[]): string {
         </details></article>`;
     })
     .join('');
-  return sec(
+  return fold(
     'det',
     t('sec_determinants'),
     `<p class="small muted">${esc(t('det_intro'))}</p><div class="gc-detgrid">${cards}</div><details class="small"><summary>${esc(t('det_critique'))}</summary><p>${esc(t('det_critiqueBody'))}</p></details>`,
@@ -175,7 +228,7 @@ export function jointPhaseSection(tbl: JointPhaseTable): string {
         : [],
     ),
   );
-  return sec(
+  return fold(
     'joints',
     t('sec_jointPhases'),
     `<div class="gc-scroll"><table class="gc-table gc-jtable"><caption class="sr-only">${esc(t('sec_jointPhases'))}</caption><thead><tr><th scope="col">${esc(t('col_joint'))}</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
@@ -201,7 +254,7 @@ function describeSeries(label: string, mean: readonly number[], unit: string): s
 }
 
 export function curvesSection(charts: readonly JointChartData[]): string {
-  if (!charts.length) return sec('curves', t('sec_curves'), `<p class="muted">${esc(t('curves_none'))}</p>`);
+  if (!charts.length) return fold('curves', t('sec_curves'), `<p class="muted">${esc(t('curves_none'))}</p>`);
   const html = charts
     .map((c) => {
       const series: ChartSeries[] = c.series.map((s) => ({
@@ -224,7 +277,7 @@ export function curvesSection(charts: readonly JointChartData[]): string {
       return `<figure class="gc-fig">${curveChartSvg(spec)}<figcaption><b>${esc(JOINT_NAME(c.joint))}</b> ${legendHtml(spec)}${c.band ? `<span class="small muted">${esc(t('curve_bandNote'))}</span>` : ''}</figcaption></figure>`;
     })
     .join('');
-  return sec(
+  return fold(
     'curves',
     t('sec_curves'),
     `<p class="small muted">${esc(t('curves_intro'))}</p><div class="gc-figgrid">${html}</div>`,
@@ -233,7 +286,7 @@ export function curvesSection(charts: readonly JointChartData[]): string {
 
 /** Courbes A (pointillé) et B (plein) superposées pour la comparaison. */
 export function overlaySection(charts: readonly OverlayChart[], labelA: string, labelB: string): string {
-  if (!charts.length) return sec('curves', t('sec_curves'), `<p class="muted">${esc(t('curves_none'))}</p>`);
+  if (!charts.length) return fold('curves', t('sec_curves'), `<p class="muted">${esc(t('curves_none'))}</p>`);
   const html = charts
     .map((c) => {
       const series: ChartSeries[] = [
@@ -253,7 +306,7 @@ export function overlaySection(charts: readonly OverlayChart[], labelA: string, 
       return `<figure class="gc-fig">${curveChartSvg(spec)}<figcaption><b>${esc(name)}</b> ${legendHtml(spec)}</figcaption></figure>`;
     })
     .join('');
-  return sec('curves', t('sec_curves'), `<div class="gc-figgrid">${html}</div>`);
+  return fold('curves', t('sec_curves'), `<div class="gc-figgrid">${html}</div>`);
 }
 
 // ---------------------------------------------------------------------------------------------------- Défauts
@@ -278,10 +331,11 @@ export function findingsSection(list: readonly FindingView[], insufficient: numb
         ${refsHtml(f.references)}</article>`;
     })
     .join('');
-  return sec(
+  return fold(
     titleKey === 'sec_findings' ? 'findings' : 'prosth',
     t(titleKey),
     `<p class="small muted">${esc(t('find_intro'))}</p>${cards || `<p class="card flat">${esc(t('find_none'))}</p>`}${insufficient ? `<p class="small muted">${esc(t('find_insufficient', { n: insufficient }))}</p>` : ''}`,
+    list.length ? String(list.length) : '',
   );
 }
 
@@ -297,7 +351,7 @@ export function estimatesSection(e: { featured: readonly EstimateView[]; others:
       .join('');
   const table = (l: readonly EstimateView[]): string =>
     `<div class="gc-scroll"><table class="gc-table"><tbody>${rows(l)}</tbody></table></div>`;
-  return sec(
+  return fold(
     'est',
     t('sec_estimates'),
     `<p class="small muted">${esc(t('est_intro'))}</p>
@@ -307,6 +361,11 @@ export function estimatesSection(e: { featured: readonly EstimateView[]; others:
 }
 
 // ---------------------------------------------------------------------------------------------------- Comparaison
+/**
+ * Tableau des changements : par défaut seuls les changements significatifs sont visibles ; le bouton « Afficher toutes
+ * les mesures » (`data-a="delta-all"`) révèle les autres lignes (`.gc-delta[data-all="1"]`). Quatre colonnes (mesure
+ * + verdict, A, B, Δ ± marge) : tient sans défilement horizontal à 390 px.
+ */
 export function deltaSection(rows: readonly DeltaRow[]): string {
   const body = rows
     .map((r) => {
@@ -317,15 +376,20 @@ export function deltaSection(rows: readonly DeltaRow[]): string {
             ? `<span class="chip neg">${esc(t('cmp_awayNorm'))}</span>`
             : `<span class="chip">${esc(t('cmp_significant'))}</span>`
         : `<span class="chip">${esc(t('cmp_notSignificant'))}</span>`;
-      return `<tr class="${r.significant ? 'sig' : ''}"><th scope="row">${esc(metricLabel(r.id))}${r.side ? ` <small class="muted">(${esc(sideLabel(r.side))})</small>` : ''} <small class="muted">${esc(r.unit)}</small>${r.estimate ? ` ${estimateTag()}` : ''}</th>
-        <td class="num">${esc(r.a)}</td><td class="num">${esc(r.b)}</td><td class="num"><b>${esc(r.delta)}</b></td><td class="num" title="${esc(r.marginSource)}">${esc(r.margin)}</td><td>${verdict}</td></tr>`;
+      return `<tr class="${r.significant ? 'sig' : 'nsig'}"><th scope="row">${esc(metricLabel(r.id))}${r.side ? ` <small class="muted">(${esc(sideLabel(r.side))})</small>` : ''} <small class="muted">${esc(r.unit)}</small>${r.estimate ? ` ${estimateTag()}` : ''}<div>${verdict}</div></th>
+        <td class="num">${esc(r.a)}</td><td class="num">${esc(r.b)}</td><td class="num" title="${esc(r.marginSource)}"><b>${esc(r.delta)}</b><div class="small muted">${esc(r.margin)}</div></td></tr>`;
     })
     .join('');
+  const nSig = rows.filter((r) => r.significant).length;
+  const hidden = rows.length - nSig;
   return sec(
     'delta',
     t('sec_deltas'),
-    `<p class="small muted">${esc(t('cmp_intro'))}</p><div class="gc-scroll"><table class="gc-table gc-delta"><caption class="sr-only">${esc(t('sec_deltas'))}</caption>
-    <thead><tr><th scope="col">${esc(t('col_param'))}</th><th scope="col">A</th><th scope="col">B</th><th scope="col">${esc(t('cmp_delta'))}</th><th scope="col">${esc(t('cmp_margin'))}</th><th scope="col">${esc(t('cmp_verdict'))}</th></tr></thead><tbody>${body}</tbody></table></div>`,
+    `<p class="small muted">${esc(t('cmp_intro'))}</p>
+    ${nSig === 0 ? `<p class="card flat" role="status">${esc(t('cmp_noSignificant'))}</p>` : ''}
+    <div class="gc-scroll"><table class="gc-table gc-delta" data-all="0"><caption class="sr-only">${esc(t('sec_deltas'))}</caption>
+    <thead><tr><th scope="col">${esc(t('col_param'))}</th><th scope="col">A</th><th scope="col">B</th><th scope="col">${esc(t('cmp_delta'))} <small>± ${esc(t('cmp_margin'))}</small></th></tr></thead><tbody>${body}</tbody></table></div>
+    ${hidden > 0 ? `<button type="button" class="btn ghost gc-showall" data-a="delta-all" aria-pressed="false" data-show="${esc(t('cmp_showAll', { n: hidden }))}" data-hide="${esc(t('cmp_showSignificant'))}">${esc(t('cmp_showAll', { n: hidden }))}</button>` : ''}`,
   );
 }
 

@@ -12,7 +12,7 @@ import { esc } from '../../components/html.ts';
 import { icon } from '../../components/icons.ts';
 import { readStoredResult, viewerRole, type StoredResult } from './model.ts';
 import { dateLabel, deltaRows, determinantChanges, findingChanges, overlayCharts } from './present.ts';
-import { changesSection, deltaSection, overlaySection } from './sections.ts';
+import { changesSection, deltaSection, fold, overlaySection } from './sections.ts';
 import { mountAnnotations } from '../patients/annotations-ui.ts';
 import { currentUid, loadAssessment } from './store.ts';
 import { banner, ensureCss, errorCard, langId, loc, spinner, statusLabel, t } from './ui.ts';
@@ -100,8 +100,7 @@ export async function renderCompare(ctx: FeatureRouteContext): Promise<void> {
     )}
     ${changesSection('sec_findChanges', findingChanges(cmp), (c) => findName(c.id), findStatus)}
     ${overlaySection(overlayCharts(ra.analyses, rb.analyses), label(A), label(B))}
-    <section class="gc-sec" aria-labelledby="gc-h-annot"><h2 id="gc-h-annot">${esc(t('sec_annotations'))}</h2>
-      <div data-a="annots"></div></section>
+    ${fold('annot', t('sec_annotations'), '<div data-a="annots"></div>')}
     <div class="gc-actions">${role === 'clinician' ? `<button class="btn ghost" data-go="#/plan/${esc(A.patientId)}">${icon('clip', 18)} ${esc(t('act_plan'))}</button>` : ''}<button class="btn ghost" data-a="print">${icon('doc', 18)} ${esc(t('act_pdf'))}</button><button class="btn ghost" data-a="json">${icon('share', 18)} ${esc(t('act_json'))}</button></div>
     <p class="gc-disclaimer small muted">${esc(t('cmp_disclaimer'))}</p></section>`;
 
@@ -109,13 +108,26 @@ export async function renderCompare(ctx: FeatureRouteContext): Promise<void> {
   // Annotations : composant commun du dossier patient (document `annotations` portant les deux identifiants)
   const annotHost = $('annots');
   if (annotHost) void mountAnnotations(annotHost, { patientId: A.patientId, assessmentIds: pairIds });
+  // « Afficher toutes les mesures » : révèle les lignes non significatives (masquées par défaut).
+  const allBtn = $<HTMLButtonElement>('delta-all');
+  const table = root.querySelector<HTMLElement>('.gc-delta');
+  if (allBtn && table)
+    allBtn.onclick = () => {
+      const on = table.dataset['all'] !== '1';
+      table.dataset['all'] = on ? '1' : '0';
+      allBtn.setAttribute('aria-pressed', String(on));
+      allBtn.textContent = (on ? allBtn.dataset['hide'] : allBtn.dataset['show']) ?? '';
+    };
   const pr = $<HTMLButtonElement>('print');
   if (pr)
     pr.onclick = () => {
       const closed = [...root.querySelectorAll('details')].filter((d) => !d.open);
       closed.forEach((d) => (d.open = true));
+      const wasAll = table?.dataset['all'] ?? '0';
+      if (table) table.dataset['all'] = '1'; // impression : toutes les mesures
       const restore = (): void => {
         closed.forEach((d) => (d.open = false));
+        if (table) table.dataset['all'] = wasAll;
         window.removeEventListener('afterprint', restore);
       };
       window.addEventListener('afterprint', restore);

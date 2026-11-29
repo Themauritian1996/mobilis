@@ -209,6 +209,29 @@ export function speedSummary(analyses: readonly GaitAnalysis[], locale = 'fr-CA'
   return cellOf(metricSource(analyses, DEFAULT_GAIT_CONFIG).get('gait_speed'), 2, locale) ?? null;
 }
 
+/** Les cinq mesures clés du résumé (écran de résultats « résumé d'abord ») : vitesse, cadence, pas G/D, symétrie, qualité. */
+export interface KeyMeasures {
+  readonly speed: MetricCell | null;
+  readonly cadence: MetricCell | null;
+  readonly stepLength: { readonly L: MetricCell | null; readonly R: MetricCell | null };
+  readonly symmetry: MetricCell | null;
+  readonly quality: ConfidenceLevel;
+}
+
+export function keyMeasures(analyses: readonly GaitAnalysis[], locale = 'fr-CA'): KeyMeasures {
+  const src = metricSource(analyses, DEFAULT_GAIT_CONFIG);
+  return {
+    speed: cellOf(src.get('gait_speed'), 2, locale) ?? null,
+    cadence: cellOf(src.get('cadence'), 0, locale) ?? null,
+    stepLength: {
+      L: cellOf(src.get('step_length', 'L'), 2, locale) ?? null,
+      R: cellOf(src.get('step_length', 'R'), 2, locale) ?? null,
+    },
+    symmetry: cellOf(src.get('symmetry_index_step_length'), 1, locale) ?? null,
+    quality: captureConfidence(analyses.map(viewQuality)).level,
+  };
+}
+
 // ---------------------------------------------------------------------------------------------------- Déterminants
 export const STATUS_ORDER: readonly HealthStatus[] = ['affected', 'preserved', 'uncertain'];
 export const statusClass = (s: HealthStatus): 'neg' | 'pos' | 'warn' =>
@@ -584,6 +607,9 @@ export function deltaRows(cmp: GaitComparison, locale = 'fr-CA'): DeltaRow[] {
         (x.side ?? '').localeCompare(y.side ?? ''),
     );
 }
+
+/** Changements significatifs seulement (affichage par défaut de la comparaison A/B). */
+export const significantRows = (rows: readonly DeltaRow[]): DeltaRow[] => rows.filter((r) => r.significant);
 
 export interface StatusChange {
   readonly id: string;
