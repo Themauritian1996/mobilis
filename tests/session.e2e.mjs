@@ -193,7 +193,11 @@ try {
     const { ctx, page } = await open('thumb_opp', { place: false });
     await page.click('.train [data-t="go"]');
     await page.waitForSelector('.train .bignum', { timeout: 10000 });
-    await page.click('.train [data-t="cancel"]');
+    const clicked = await page
+      .click('.train [data-t="cancel"]', { timeout: 2000 })
+      .then(() => true)
+      .catch(() => false);
+    ok(clicked, '« Annuler » cliquable pendant le compte à rebours');
     await sleep(3200);
     const s = await st(page);
     ok(s.setup && s.guided && !s.cancel && !s.end && !s.bignum, '« Annuler » : retour à l’écran de préparation, aucune série lancée');

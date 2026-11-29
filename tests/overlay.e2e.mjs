@@ -181,10 +181,12 @@ async function overlayScenario(name, cam, kind, opts) {
       await page.click('.train [data-t="go"]');
       // main de l'autre côté que le côté travaillé : l'app doit prévenir avant de commencer à compter
       const warned = opts.wrongSide ? page.waitForFunction(() => { const r = document.querySelector('.train'), c = r.querySelector('.cue span').textContent; return /wrongHand|main (droite|gauche)/.test(c) && !r.__overlay().calibrated ? c : false; }, null, { timeout: 45000 }).then((h) => h.jsonValue()).catch((e) => { if (process.env.E2E_DEBUG) console.log(String(e).slice(0, 300)); return null; }) : null;
-      // A : la vidéo seule (compte à rebours 3-2-1, aucun squelette)
+      // A : la vidéo seule (canevas masqué le temps de la capture : depuis la v2.0.2 l'aperçu analysé est déjà dessiné pendant le compte à rebours)
       await page.waitForFunction(() => { const v = document.querySelector('.train video'); return v && !v.hidden && v.videoWidth > 0; }, null, { timeout: 30000 });
       await page.waitForTimeout(500);
+      await page.evaluate(() => { document.querySelector('.train canvas.overlay').style.visibility = 'hidden'; });
       const A = await decode(tool, await stageShot(page));
+      await page.evaluate(() => { document.querySelector('.train canvas.overlay').style.visibility = ''; });
       const vinfo = await page.evaluate(() => { const v = document.querySelector('.train video'), c = document.querySelector('.train canvas.overlay'), a = v.getBoundingClientRect(), b = c.getBoundingClientRect(); return { vw: v.videoWidth, vh: v.videoHeight, v: [a.x, a.y, a.width, a.height], c: [b.x, b.y, b.width, b.height], dpr: devicePixelRatio }; });
       check(vinfo.vw === cam.fw && vinfo.vh === cam.fh, 'caméra simulée', `${vinfo.vw}×${vinfo.vh}, écran ${opts.viewport.width}×${opts.viewport.height} @${vinfo.dpr}`);
       check(vinfo.v.every((x, i) => Math.abs(x - vinfo.c[i]) < 0.01), 'boîte CSS du canevas = boîte de la vidéo', vinfo.c.map((x) => +x.toFixed(1)).join(', '));
