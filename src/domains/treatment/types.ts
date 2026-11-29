@@ -82,7 +82,7 @@ export interface TreatmentPlan extends Plan {
 
 // ------------------------------------------------------------------ Entrées minimales de proposePlan (structurelles)
 
-export type FindingStatusLike = 'probable' | 'possible' | 'absent' | 'insufficient_data' | 'observe';
+export type FindingStatusLike = 'probable' | 'possible' | 'absent' | 'insufficient_data' | 'observe' | 'doubt';
 export type HealthStatusLike = 'affected' | 'preserved' | 'uncertain';
 
 export interface PlanFinding {

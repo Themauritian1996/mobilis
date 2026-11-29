@@ -1,6 +1,6 @@
 {
   "name": "mobilis",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "Mobilis — exercices de réadaptation MSK guidés par caméra (pose 2D) et coach vocal Gemini. Site web + APK Android.",
   "type": "module",

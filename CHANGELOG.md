@@ -4,6 +4,12 @@ Toutes les modifications notables de Mobilis sont consignées dans ce fichier.
 
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le versionnement suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.0.1] — 2026-11-29
+
+### Ajouté
+- Marche — diagnostics différentiels affichés avec signes pour / contre : chez l'amputé, pied tombant « possible » du côté sain avec vaulting observé → (a) vaulting compensatoire (appui sain : talon précoce, flexion plantaire en mi-appui ; prothèse trop longue, genou prothétique, suspension) vs (b) vrai pied tombant (oscillation : dorsiflexion absente, contact à plat). Le statut du défaut n'est pas modifié.
+- Hip hiking : exige un signe d'accompagnement (genou raide, flexion de hanche insuffisante, dorsiflexion absente, vaulting ou membre trop long, circumduction) ; sinon statut « doute », jamais retenu.
+
 ## [2.0.0] — 2026-11-29
 
 ### Ajouté
