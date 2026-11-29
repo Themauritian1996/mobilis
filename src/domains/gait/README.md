@@ -11,12 +11,12 @@ normalisés, visibilité, repères « monde » facultatifs, horodatage). Sortie 
 | Fonction | Rôle |
 |---|---|
 | `analyzeGait({ frames, view, patient, options? }): GaitAnalysis` | Une vue : qualité, échelle, événements, cycles, métriques, courbes. `patient.heightCm` obligatoire. |
-| `assessGait(analyses[], config?): GaitAssessment` | Plusieurs vues fusionnées : défauts (`findings`), 6 déterminants, articulations × phases, `limitingFactor`. |
+| `assessGait(analyses[], config?): GaitAssessment` | Plusieurs vues fusionnées : défauts (`findings`, avec `differentials` quand un défaut peut être une compensation), 6 déterminants, articulations × phases, `limitingFactor`. |
 | `compareAssessments(a[], b[], config?): GaitComparison` | Avant/après (ex. ajustement de canne ou de prothèse) : deltas, marge d'erreur, significativité, changements de statut. |
 | `prepareRecording(input)` + `measureCustomAngle(prep, def)` | Mesure personnalisée (module recherche) : angle de 3 repères à une phase de Perry ou à un % du cycle. |
 | `evaluateFindings(defs, analyses, config, sides)` | Moteur de règles générique (utilisé par `prosthetics`). |
 | `DEFAULT_GAIT_CONFIG` / `withConfig()` | Paramètres cliniques (voir ci-dessous). |
-| `prosthetics/assessProstheticGait(analyses, { level, side })` | Toutes les déviations prothétiques du niveau (audience : clinicien). |
+| `prosthetics/assessProstheticGait(analyses, { level, side })` | Toutes les déviations prothétiques du niveau (audience : clinicien) + `soundSideDifferentials` (défauts du côté sain avec diagnostics différentiels). |
 
 Vues : `sagittal-left` (caméra du côté gauche du patient), `sagittal-right`, `frontal` (marche vers la caméra),
 `posterior` (s'éloigne).
@@ -88,12 +88,78 @@ que l'erreur 2D publiée : si le critère principal n'est qu'en « doute », il 
 le défaut est « absent ». Pied tombant : « possible » seulement si cheville < 0° ET au moins une compensation observée
 (steppage hanche/genou, circumduction, hip hiking, vaulting) ; « confiant » (< −5°) retenu sans compensation. Même exigence
 (signe d'accompagnement `supporting`) pour l'équin dynamique (bande −5/−10° < 7,4°) et le genu recurvatum (0/−5° < 5,6°).
-Non étendu : hip hiking (bande frontale 1,5/3°, estimation sans signe d'accompagnement défini) — à trancher. Statut : `probable`, `possible`, `absent`, `insufficient_data`, `observe`.
+**Hip hiking : signe d'accompagnement exigé** (décision du 29 nov. 2026, `FindingDefinition.companionRequired`, rôle
+`companion` ; voir « Hip hiking » ci-dessous). Statut : `probable`, `possible`, `doubt`, `absent`, `insufficient_data`,
+`observe`.
 Score du défaut (0–1, pas un score global) = 0,6 (confiant) ou 0,35 (doute) + 0,1 par signe d'appui (max 0,3) − 0,15 par
 signe contraire, pondéré par la part d'estimations. Chaque résultat : `why` (critères remplis avec valeur, seuils,
 concordance, type de seuil), causes, diagnostics différentiels, **suggestions orientées vers la restauration du/des
 déterminant(s) altéré(s)** puis prise en charge de la littérature, références, `determinants`, `unvalidatedThresholds`
 (`proposed_heuristic` / `to_verify`), `requiresClinicianValidation: true`, `audience`.
+
+### Hip hiking : signe d'accompagnement exigé (statut `doubt`)
+
+L'élévation de l'hémibassin oscillant (`pelvic_obliquity_swing` < −1,5° = anomalie, < −3° = « confiant » ; mesure
+frontale = **estimation**, aucune validation 2D) **n'est retenue que si au moins un signe d'accompagnement** du déficit de
+dégagement qu'elle compense est observé (même règle des 2/3 des cycles que les autres critères) :
+
+| Signe (rôle `companion`) | Critère | Seuil (anomalie / confiant) |
+|---|---|---|
+| Genou raide | `companion_stiff_knee` | flexion maximale du genou en oscillation < moyenne − 2 ET (Oberg 1994) ; confiant au-delà de 5,6° |
+| Flexion hanche-genou insuffisante | `companion_low_hip_flexion` | flexion de hanche en oscillation < 24° / < 20° |
+| Dorsiflexion absente | `companion_no_dorsiflexion` | cheville en oscillation moyenne < 0° / < −5° (config `footDrop`) |
+| Membre fonctionnellement trop long (prothèse, orthèse) | `companion_long_limb_vaulting` | décollement du talon controlatéral < 31 % / < 25 % du cycle (vaulting) |
+| Circumduction | `companion_circumduction` | arc latéral du pied en oscillation > 3 cm / > 5 cm |
+
+* Signe présent → `possible` (mesure frontale dans la bande de doute) ou `probable` (mesure « confiante », score ≥ 0,45).
+* Signe absent alors que la mesure frontale dépasse le seuil → **`doubt` (incertain)** : `uncertainReason:
+  'companion_missing'`, score 0,1, affiché avec une note, **jamais retenu** (ni déterminant « affecté » par ce défaut, ni
+  facteur limitant, ni « retenu » dans le rapport prothétique : `DeviationState` `doubt`). Mesure frontale sous le seuil :
+  `absent`. S'applique au défaut `hip_hiking` et à la déviation `prosthetic_hip_hiking` (mêmes signes, via
+  `hipHikingCompanions`).
+* Sources : **Kerrigan DC et al. (2000)** *Hip hiking and circumduction: quantitative definitions*, Am J Phys Med Rehabil
+  79(3):247-252 (`kerrigan2000`, métadonnées vérifiées ; l'abstract ne donne pas de seuils chiffrés) ; **Stanhope VA et
+  al. (2014)** *Frontal plane compensatory strategies associated with self-selected walking speed in individuals
+  post-stroke*, Clin Biomech (`stanhope2014`, résumé consulté : le pelvic hiking et la circumduction compensent une flexion
+  du genou et une dorsiflexion réduites en oscillation ; volume, pages et DOI **`to_verify`**) ; **Burris**, *Prosthetic
+  Gait Deviations* (`burris_prosthetic_gait`, secondaire : prothèse trop longue → vaulting, circumduction, hip hiking) ;
+  `physiopedia_amputee_gait` (secondaire : prothèse trop longue comme cause de vaulting et de circumduction). Les **seuils**
+  sont `proposed_heuristic` (aucun seuil publié) ; le texte de Kerrigan 2000 n'a pas été relu en intégralité : `to_verify`.
+
+### Diagnostics différentiels structurés (`FindingResult.differentials`, `data/differentials.ts`)
+
+Un défaut qui peut être la **compensation d'un autre** (ou un mimétisme) porte `differentials` : liste **ordonnée** de
+`DifferentialResult` (`rank`, `kind` `compensation` | `primary`, `lean`, `supports` = signes pour, `against` = signes
+contre, `causes`, `refs`). Les signes sont des critères évalués comme ceux de `why` (valeur, seuils, statut, estimation).
+`lean` = `favoured` (premier, écart ≥ 1 avec le suivant), `less_likely`, `plausible` ou `undetermined` (aucun signe) ; poids
+« confiant » = 1, « doute » = 0,5. **Le statut du défaut n'est jamais modifié** : on garde le résultat et on l'explique.
+L'ancien champ texte (noms simples du catalogue) devient `differentialNotes` ; les évaluations déjà enregistrées avec
+`differentials: string[]` restent lisibles. `applyDifferentials` / `withDifferentials` (appelé par `assessGait`) évalue des
+`DifferentialRule` ; `assessProstheticGait` ajoute `soundSideDifferentials` (défauts du côté sain avec diagnostics
+différentiels) pour le rapport prothétique.
+
+**Règle 1 — pied tombant du côté sain chez l'amputé** (`prosthesis` déclarée à la capture, défaut `probable` ou `possible`
+du côté opposé à la prothèse, **vaulting observé** = décollement précoce du talon sain < 31 % du cycle sur ≥ 2/3 des cycles,
+ou compensation `comp_vaulting` retenue par le moteur) :
+
+1. **Vaulting compensatoire** : le côté sain monte sur la pointe EN APPUI pour laisser passer la prothèse en oscillation.
+   Pour : `ddx_sound_heel_rise_early` (talon sain < 31 %), `ddx_sound_ankle_pf_midstance` (cheville saine < 0° en mi-appui),
+   `ddx_prosthetic_knee_swing_low` (flexion du genou prothétique en oscillation < moyenne − 2 ET), `ddx_prosthetic_pelvis_high`
+   (hémibassin prothétique plus haut en oscillation). Causes à vérifier : prothèse trop longue, flexion insuffisante du genou
+   prothétique (résistance), suspension lâche.
+2. **Vrai pied tombant du côté sain** : le défaut se voit en OSCILLATION. Pour : `ddx_sound_no_swing_dorsiflexion`
+   (cheville < 0° en oscillation moyenne), `ddx_sound_flat_forefoot_contact` (cheville < −5° au contact : contact à plat ou
+   par l'avant-pied), `ddx_sound_steppage_knee`, `ddx_sound_circumduction`.
+
+Les signes de chaque hypothèse sont les signes CONTRE de l'autre. Discriminant : le **moment du cycle** (appui sain =
+vaulting ; oscillation saine = pied tombant). Sources : Physiopedia, *Gait Deviations in Individuals with Lower Limb
+Amputations* (`physiopedia_amputee_gait`, secondaire, page relue le 29 nov. 2026 : vaulting = « s'élève sur l'orteil du
+membre sain pendant l'oscillation du membre prothétique » ; causes prothèse trop longue, résistance du genou, suspension
+lâche) ; `burris_prosthetic_gait` (secondaire) ; Esquenazi 2014 (`esquenazi2014`, texte intégral non consulté) ; Perry 2010
+et De Gheldere (`degheldere_normal_gait`) pour les signes du pied tombant. **`to_verify`** : la page Physiopedia ne décrit
+pas la mesure en appui (talon précoce, flexion plantaire en mi-appui) — c'est l'opérationnalisation du moteur ; les seuils
+sont `proposed_heuristic`. Textes affichés en 6 langues (clés `ddx_*`, `crit_*` des `strings.ts` de `gait` et
+`prosthetics`).
 
 Prothèses : toutes les déviations du niveau (TT, TF ; désarticulation du genou → TF, Syme/Chopart → TT, `to_verify`) ;
 fouets médial/latéral, pistonnage, rotation du pied et hyperlordose = `observe` (estimation, à observer cliniquement) ;
@@ -161,6 +227,7 @@ des déterminants.
 ## Éléments à faire valider par le clinicien
 
 Seuils `proposed_heuristic` (listés dans chaque résultat), bandes « doute », correspondance défauts → déterminants,
-cibles des déterminants sans norme (chute pelvienne ≈ 5°, déplacement latéral 4–5 cm, rotation 4°), règle « 2/3 des
-cycles », interprétation de la circumduction (arc par rapport à la ligne d'appui), variabilité 10 % pour l'ataxie,
+cibles des déterminants sans norme (chute pelvienne ≈ 5°, déplacement latéral 4–5 cm, rotation 4°), signes
+d'accompagnement du hip hiking et leurs seuils, opérationnalisation du vaulting en appui sain et pondération des signes
+pour / contre des diagnostics différentiels, règle « 2/3 des cycles », interprétation de la circumduction (arc par rapport à la ligne d'appui), variabilité 10 % pour l'ataxie,
 choix des normes chez l'aîné, extrapolation des niveaux d'amputation.
