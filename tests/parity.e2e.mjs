@@ -54,7 +54,8 @@ async function snapshot(browser, origin, c) {
   const out = {};
   for (const r of c.routes) {
     await p.goto(`${origin}/index.html${r}`); await p.reload(); await p.waitForTimeout(600);
-    out[r] = (await p.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ').trim();
+    // Ajouts volontaires de la v2 marqués data-v2-new : exclus de la comparaison avec la v1.15.
+    out[r] = (await p.evaluate(() => { document.querySelectorAll('[data-v2-new]').forEach((e) => e.remove()); return document.body.innerText; })).replace(/\s+/g, ' ').trim();
   }
   await ctx.close();
   return { out, errors };
