@@ -12,3 +12,8 @@ www/review.html
 *.landmarks.json
 /tools/replay/out/
 scratchpad/replay/
+.env
+.env.*
+!.env.example
+.ralph/
+coverage/
