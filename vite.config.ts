@@ -34,7 +34,7 @@ function keepLegacyImportMetaUrl(): Plugin {
     name: 'mobilis:keep-legacy-import-meta-url',
     enforce: 'pre',
     transform(code, id) {
-      if (!id.startsWith(WWW) || !code.includes('import.meta.url')) return null;
+      if (!path.normalize(id).startsWith(WWW) || !code.includes('import.meta.url')) return null;
       return { code: code.replace(/,(\s*)import\.meta\.url/g, ',$1/* legacy */ import.meta.url'), map: null };
     },
   };
@@ -50,7 +50,7 @@ function externalLegacyVendor(): Plugin {
     enforce: 'pre',
     resolveId(source, importer) {
       if (source.startsWith('node:')) return { id: source, external: true };
-      if (!importer || !importer.startsWith(WWW)) return null;
+      if (!importer || !path.normalize(importer).startsWith(WWW)) return null;
       const abs = path.resolve(path.dirname(importer), source);
       if (abs.startsWith(path.join(WWW, 'vendor') + path.sep)) return { id: source, external: true };
       return null;
@@ -135,7 +135,7 @@ function precacheV2Modules(): Plugin {
 
 /** Nom de sortie : chemin d'origine pour www/, js/v2/<chemin> pour src/. */
 function outputName(chunk: { facadeModuleId: string | null; name: string }): string {
-  const id = chunk.facadeModuleId ? chunk.facadeModuleId.split('?')[0]! : '';
+  const id = chunk.facadeModuleId ? path.normalize(chunk.facadeModuleId.split('?')[0]!) : '';
   if (id.startsWith(SRC + path.sep)) {
     return `js/v2/${posix(path.relative(SRC, id)).replace(/\.(ts|js|mjs)$/, '')}.js`;
   }
