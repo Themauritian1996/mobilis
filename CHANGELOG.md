@@ -4,6 +4,13 @@ Toutes les modifications notables de Mobilis sont consignées dans ce fichier.
 
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le versionnement suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.0.3] — 2026-11-29
+
+### Corrigé (à partir des vidéos réelles du physiatre, rejouées image par image)
+- Coach Gemini : voix active par défaut dès qu'une clé ou un accès partagé existe (angles seulement sans consentement image) ; voix Android avec repli fr-CA → fr-FR → fr ; pastille « Coach IA : actif / inactif — raison » ; bouton « Tester la voix du coach » dans le Profil.
+- Amplitude : angle mesuré depuis la ligne médiane du tronc et projeté dans le plan du mouvement (repos ~10° au lieu de ~25°) ; « Fais face à la caméra » seulement si le tronc est tourné, consigne propre si le membre sort du plan, effacée dès que la position est correcte ; maintien robuste et mise à jour de l'essai sur un plateau plus haut.
+- Comptage : zéro pris seulement quand la main entière est stable dans le cadre ; référence glissante de l'avant-bras ; recalibration douce du repos ; tolérance aux pertes de détection ; orientation de la main robuste à la confusion gauche/droite ; une seule consigne à la fois (priorités, pas de message positif pendant une faute).
+
 ## [2.0.2] — 2026-11-29
 
 ### Corrigé
