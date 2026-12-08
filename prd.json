@@ -1,23 +1,24 @@
 {
   "project": "mobilis",
   "routingPolicy": {
+    "parallelRotation": true,
     "low": {
       "primary": "agy",
-      "model": "gemini-3.8-flash-medium",
+      "model": "gemini-4-hydrogen-medium",
       "fallback": "claude",
       "fallbackModel": "haiku"
     },
     "medium": {
-      "primary": "claude",
-      "model": "sonnet",
-      "fallback": "agy",
-      "fallbackModel": "gemini-4-hydrogen-medium"
+      "primary": "agy",
+      "model": "gemini-4-neon-medium",
+      "fallback": "claude",
+      "fallbackModel": "sonnet"
     },
     "high": {
-      "primary": "claude",
-      "model": "opus",
-      "fallback": "agy",
-      "fallbackModel": "gemini-4-hydrogen-high"
+      "primary": "agy",
+      "model": "gemini-4-neon-high",
+      "fallback": "claude",
+      "fallbackModel": "opus"
     }
   },
   "contracts": {},

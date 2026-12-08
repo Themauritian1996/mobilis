@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Boucle Ralph : une tâche par tour, contexte frais.
 # L'agent modifie les fichiers. C'est CE SCRIPT qui vérifie, coche la tâche et fait le commit.
-# Usage : ralph.sh [--dry-run] [-n 3] [--track ui|logic|shared|all] [--allow-unverified] [--publier]
+# Usage : ralph.sh [--dry-run] [-n 3] [--track ui|logic|shared|all] [--rotate] [--allow-unverified] [--publier]
 # --publier : à la fin, envoie la branche sur GitHub et ouvre une pull request. Ne fusionne jamais.
 set -uo pipefail
 
@@ -12,12 +12,13 @@ if [ -n "${LOCALAPPDATA:-}" ] && command -v cygpath >/dev/null 2>&1; then
   export PATH
 fi
 
-MAX=3; DRY=0; TRACK=""; ALLOW_UNVERIFIED=0; PUBLIER=0
+MAX=3; DRY=0; TRACK=""; ROTATE=0; ALLOW_UNVERIFIED=0; PUBLIER=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     -n) MAX="${2:?nombre manquant après -n}"; shift ;;
     --track) TRACK="${2:?valeur manquante après --track}"; shift ;;
+    --rotate) ROTATE=1 ;;
     --allow-unverified) ALLOW_UNVERIFIED=1 ;;
     --publier) PUBLIER=1 ;;
     [0-9]*) MAX="$1" ;;
@@ -52,10 +53,11 @@ if [ -z "$TRACK" ]; then
   esac
 fi
 mkdir -p .ralph/logs
+SKIP_AGENTS=""
 
 # Affiche, une valeur par ligne : id, complexité, agent, modèle, secours, modèle de secours, titre
 next_task() {
-  TRACK="$TRACK" node -e '
+  TRACK="$TRACK" ROTATE="$ROTATE" SKIP_AGENTS="$SKIP_AGENTS" node -e '
     const prd = JSON.parse(require("fs").readFileSync("prd.json","utf8"));
     const tasks = prd.tasks || [];
     const done = new Set(tasks.filter(t => t.passes).map(t => String(t.id)));
@@ -66,10 +68,20 @@ next_task() {
     if (!tasks.length) { console.log("EMPTY"); process.exit(0); }
     if (!t) { console.log(tasks.every(x => x.passes) ? "DONE" : "NONE"); process.exit(0); }
     const c = t.complexity || "medium";
-    const p = (prd.routingPolicy || {})[c];
+    const rp = prd.routingPolicy || {};
+    const p = rp[c];
     if (!p) { console.error("routingPolicy manquante pour : " + c); process.exit(1); }
-    console.log([t.id, c, p.primary, p.model || "", p.fallback || "", p.fallbackModel || "",
-      String(t.title).replace(/\s+/g," ")].join("\n"));
+    const norm = a => (a === "antigravity" ? "agy" : a || "");
+    let a1 = norm(t.agent || p.primary), m1 = t.model !== undefined ? (t.model || "") : (p.model || "");
+    let a2 = norm(t.fallback !== undefined ? t.fallback : (t.agent && norm(t.agent) === norm(p.fallback) ? p.primary : p.fallback));
+    let m2 = t.fallbackModel !== undefined ? (t.fallbackModel || "") : (t.agent && norm(t.agent) === norm(p.fallback) ? (p.model || "") : (p.fallbackModel || ""));
+    const skip = new Set((process.env.SKIP_AGENTS || "").split(",").map(norm).filter(Boolean));
+    const rotateOn = !t.agent && (process.env.ROTATE === "1" || rp.parallelRotation === true);
+    const shouldSwap = rotateOn && a2 && ((done.size + (process.env.TRACK === "logic" ? 1 : 0)) % 2 === 1);
+    if ((shouldSwap || (skip.has(a1) && a2 && !skip.has(a2))) && !(shouldSwap && skip.has(a2))) {
+      [a1, m1, a2, m2] = [a2, m2, a1, m1];
+    }
+    console.log([t.id, c, a1, m1, a2, m2, String(t.title).replace(/\s+/g," ")].join("\n"));
   '
 }
 
@@ -95,6 +107,9 @@ run_agent() { # agent modèle consigne journal
   local agent="$1" model="$2" prompt="$3" log="$4"
   local args=()
   [ -n "$model" ] && args+=(--model "$model")
+  case "$agent" in
+    antigravity) agent="agy" ;;
+  esac
   command -v "$agent" >/dev/null 2>&1 || { echo "$agent introuvable." | tee "$log"; return 127; }
   case "$agent" in
     claude) claude ${args[@]+"${args[@]}"} --permission-mode acceptEdits -p "$prompt" </dev/null 2>&1 | tee "$log" ;;
@@ -157,7 +172,7 @@ publish_branch() {
     || echo "PUBLICATION : branche envoyée, mais la pull request n'a pas pu être créée."
 }
 
-echo "=== Ralph | branche : ${BRANCH:-?} | track : $TRACK | maximum : $MAX ==="
+echo "=== Ralph | branche : ${BRANCH:-?} | track : $TRACK | maximum : $MAX | rotate : $ROTATE ==="
 for ((i=1; i<=MAX; i++)); do
   INFO="$(next_task)" || die "prd.json illisible ou incomplet."
   [ "$INFO" = "EMPTY" ] && { echo "Aucune tâche dans prd.json. Fais d'abord le plan avec prd-architect."; exit 0; }
@@ -190,7 +205,9 @@ Ne supprime et n'affaiblis aucun test. Termine par un résumé de 5 lignes maxim
       || die "un fichier sensible (.env, clé) a été créé, modifié ou supprimé pendant le tour de $AGENT. Rien n'a été effacé : vérifie à la main."
     [ "$(git rev-parse HEAD)" = "$HEAD_BEFORE" ] && [ "$(git branch --show-current)" = "$BRANCH" ] \
       || die "l'agent a fait un commit ou changé de branche. Vérifie à la main."
-    if [ "$CODE" -ne 0 ]; then REASON="$AGENT : code $CODE (quota, connexion ou erreur)"
+    if [ "$CODE" -ne 0 ]; then
+      REASON="$AGENT : code $CODE (quota, connexion ou erreur)"
+      case ",$SKIP_AGENTS," in *,"$AGENT",*) ;; *) SKIP_AGENTS="${SKIP_AGENTS:+$SKIP_AGENTS,}$AGENT" ;; esac
     elif [ -z "$(git status --porcelain)" ]; then REASON="$AGENT : aucun changement produit"
     elif BAD="$(forbidden_changes)" && [ -n "$BAD" ]; then REASON="$AGENT : fichiers interdits modifiés : $(echo "$BAD" | tr '\n' ' ')"
     else
