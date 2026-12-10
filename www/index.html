@@ -18,29 +18,10 @@
   <link rel="stylesheet" href="css/badges.css">
   <link rel="stylesheet" href="css/equip.css">
   <link rel="stylesheet" href="css/report.css">
-  <script>
-    // Téléphone : toujours la mise en page mobile, même si Chrome affiche le « site pour ordinateur ».
-    (function () {
-      var d = document.documentElement;
-      function fit() {
-        var touch = matchMedia('(pointer: coarse)').matches && !matchMedia('(hover: hover)').matches;
-        var sw = Math.min(screen.width, screen.height), w = window.innerWidth;
-        var phone = touch && sw < 700;
-        var z = phone && w > screen.width * 1.25 ? w / screen.width : 1;
-        d.style.zoom = z === 1 ? '' : String(z);
-        d.classList.toggle('wide', !phone && w >= 900);
-      }
-      fit(); window.addEventListener('resize', fit);
-    })();
-  </script>
+  <script src="js/boot.js"></script>
 </head>
 <body>
   <main id="app" aria-live="polite"></main>
   <script type="module" src="js/app.js"></script>
-  <script>
-    if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.Capacitor) {
-      window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
-    }
-  </script>
 </body>
 </html>
