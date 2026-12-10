@@ -23,6 +23,6 @@
 .pt-note { padding: 6px 0; border-bottom: 1px dashed var(--line); }
 .pt-note p { margin: 0 0 4px; white-space: pre-line; }
 .pt-note-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.pt-note-meta .link { min-height: 44px; padding: 0 6px; }
+.pt-note-meta .link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px; }
 .pt-note-input { min-height: 120px; resize: vertical; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
