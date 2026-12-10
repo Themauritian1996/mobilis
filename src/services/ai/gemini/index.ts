@@ -207,9 +207,10 @@ export const geminiDirect = (
 /** Appel du relais du site (Cloudflare Pages : `coachEndpoint`) : texte renvoyé par le serveur, qui garde la clé secrète. */
 export async function callProxy(body: object): Promise<string> {
   if (!CONFIG.coachEndpoint) throw new Error('no endpoint');
+  const token = aiProxy()?.token;
   const r = await fetch(coachUrl(), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(token ? { 'x-mobilis-token': token } : {}) },
     body: JSON.stringify({ lang: getAiLang(), langLabel: aiLangInfo().label, ...body }),
   });
   if (!r.ok) throw new Error('proxy ' + r.status);

@@ -1,16 +1,50 @@
 // Cloudflare Pages Function : POST /api/coach
 // Garde la clé Gemini secrète côté serveur (variable d'environnement GEMINI_API_KEY dans Cloudflare).
-// kind = 'set' (commentaire de fin de série), 'week' (bilan hebdo), 'tts' (voix Gemini), 'transcribe'
+// kind = 'set' (commentaire de fin de série), 'week' (bilan hebdo), 'reply' (réponse au commentaire), 'tts' (voix Gemini), 'transcribe'
 // ou 'gen' : relais générique « generateContent » (texte, image, voix) pour les patients d'un clinicien (accès IA partagé).
-// 'gen' exige un jeton patient (en-tête x-mobilis-token) : liste PATIENT_TOKENS (séparés par des virgules) ou secret TOKEN_SECRET (jetons « AAAA-MM-JJ.signature »).
+// Dès que PATIENT_TOKENS ou TOKEN_SECRET est défini, toutes les routes exigent un jeton patient valide (en-tête x-mobilis-token),
+// sauf si ALLOW_PUBLIC_COACH === 'true' (routes du site hors 'gen'). ALLOWED_ORIGINS restreint les origines CORS autorisées.
 // Voir docs/ai-proxy.md. Gemini Live (WebSocket) ne passe pas par ce relais.
 
-const CORS = {
-  'Access-Control-Allow-Origin': '*', // l'APK appelle depuis https://localhost
+const NATIVE_ORIGINS = new Set(['https://localhost', 'http://localhost', 'capacitor://localhost']);
+const CORS_BASE = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, x-mobilis-token',
 };
-const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json', ...CORS } });
+const normalizeOrigin = (o) => String(o || '').trim().replace(/\/+$/, '');
+const parseAllowedOrigins = (env) =>
+  String(env?.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map(normalizeOrigin)
+    .filter(Boolean);
+const getSelfOrigin = (request) => {
+  try {
+    return request?.url ? new URL(request.url).origin : '';
+  } catch {
+    return '';
+  }
+};
+const isOriginAllowed = (origin, request, allowedOrigins = []) => {
+  if (!origin) return true;
+  const selfOrigin = getSelfOrigin(request);
+  if ((selfOrigin && origin === selfOrigin) || NATIVE_ORIGINS.has(origin)) return true;
+  return allowedOrigins.includes(origin);
+};
+const corsHeaders = (request, env) => {
+  const allowedOrigins = parseAllowedOrigins(env);
+  if (!allowedOrigins.length) return { 'Access-Control-Allow-Origin': '*', ...CORS_BASE };
+  const origin = normalizeOrigin(request?.headers?.get('origin'));
+  if (origin && isOriginAllowed(origin, request, allowedOrigins)) {
+    return { 'Access-Control-Allow-Origin': origin, Vary: 'Origin', ...CORS_BASE };
+  }
+  return { Vary: 'Origin', ...CORS_BASE };
+};
+const hasTokenConfig = (env) =>
+  String(env?.PATIENT_TOKENS || '')
+    .split(',')
+    .some((x) => x.trim().length > 0) || Boolean(String(env?.TOKEN_SECRET || '').trim());
+const json = (o, status = 200, cors = { 'Access-Control-Allow-Origin': '*', ...CORS_BASE }) =>
+  new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json', ...cors } });
 
 // Consignes en anglais, réponse dans la langue du patient (langLabel envoyé par l'app).
 const SYS = {
@@ -39,30 +73,56 @@ export async function tokenOk(token, env, today = new Date().toISOString().slice
   }
   return false;
 }
-async function gen(request, body, env) {
-  if (!(await tokenOk(request.headers.get('x-mobilis-token'), env))) return json({ error: 'jeton invalide' }, 401);
+async function gen(request, body, env, cors) {
+  if (!(await tokenOk(request.headers.get('x-mobilis-token'), env))) return json({ error: 'jeton invalide' }, 401, cors);
   const extra = String(env.ALLOWED_MODELS || '').split(',').map((x) => x.trim()).filter(Boolean);
   const model = String(body.model || '');
-  if (!(extra.length ? extra.includes(model) : GEN_MODEL.test(model))) return json({ error: 'modèle refusé' }, 400);
-  if (!Array.isArray(body.contents) || !body.contents.length || body.contents.length > 8) return json({ error: 'contents' }, 400);
+  if (!(extra.length ? extra.includes(model) : GEN_MODEL.test(model))) return json({ error: 'modèle refusé' }, 400, cors);
+  if (!Array.isArray(body.contents) || !body.contents.length || body.contents.length > 8) return json({ error: 'contents' }, 400, cors);
   const out = { contents: body.contents };
   if (body.systemInstruction) out.systemInstruction = body.systemInstruction;
   const gc = { ...(body.generationConfig || {}) };
   if (!(gc.maxOutputTokens <= GEN_MAX_TOKENS)) gc.maxOutputTokens = GEN_MAX_TOKENS; // plafonne (et refuse NaN / absent)
   out.generationConfig = gc;
   const payload = JSON.stringify(out);
-  if (payload.length > GEN_MAX_BYTES) return json({ error: 'trop volumineux' }, 413);
+  if (payload.length > GEN_MAX_BYTES) return json({ error: 'trop volumineux' }, 413, cors);
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY }, body: payload });
-  return new Response(await r.text(), { status: r.status, headers: { 'Content-Type': 'application/json', ...CORS } });
+  return new Response(await r.text(), { status: r.status, headers: { 'Content-Type': 'application/json', ...cors } });
 }
 
-export async function onRequestOptions() { return new Response(null, { headers: CORS }); }
+export async function onRequestOptions(ctx = {}) {
+  const { request, env = {} } = ctx || {};
+  const allowedOrigins = parseAllowedOrigins(env);
+  const origin = normalizeOrigin(request?.headers?.get('origin'));
+  const cors = corsHeaders(request, env);
+  if (allowedOrigins.length && origin && !isOriginAllowed(origin, request, allowedOrigins)) {
+    return new Response(null, { status: 403, headers: cors });
+  }
+  return new Response(null, { headers: cors });
+}
 
-export async function onRequestPost({ request, env }) {
-  if (!env.GEMINI_API_KEY) return json({ error: 'GEMINI_API_KEY manquante' }, 500);
+export async function onRequestPost({ request, env = {} }) {
+  const allowedOrigins = parseAllowedOrigins(env);
+  const origin = normalizeOrigin(request?.headers?.get('origin'));
+  const cors = corsHeaders(request, env);
+  if (allowedOrigins.length && origin && !isOriginAllowed(origin, request, allowedOrigins)) {
+    return json({ error: 'origine refusée' }, 403, cors);
+  }
+  if (!env.GEMINI_API_KEY) return json({ error: 'GEMINI_API_KEY manquante' }, 500, cors);
   let body;
-  try { body = await request.json(); } catch { return json({ error: 'JSON invalide' }, 400); }
-  if (body.kind === 'gen') return gen(request, body, env);
+  try { body = await request.json(); } catch { return json({ error: 'JSON invalide' }, 400, cors); }
+  if (!body || typeof body !== 'object') return json({ error: 'JSON invalide' }, 400, cors);
+  if (body.kind === 'gen') return gen(request, body, env, cors);
+
+  const publicCoach = env.ALLOW_PUBLIC_COACH === 'true';
+  if (!publicCoach) {
+    if (hasTokenConfig(env)) {
+      if (!(await tokenOk(request.headers.get('x-mobilis-token'), env))) return json({ error: 'jeton invalide' }, 401, cors);
+    } else if (origin && !isOriginAllowed(origin, request, allowedOrigins)) {
+      return json({ error: 'origine refusée' }, 403, { Vary: 'Origin', ...CORS_BASE });
+    }
+  }
+
   const label = LABELS[body.lang] || String(body.langLabel || 'French (Canada)').slice(0, 40);
   const base = 'https://generativelanguage.googleapis.com/v1beta/models';
   const headers = { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY };
@@ -74,23 +134,23 @@ export async function onRequestPost({ request, env }) {
       method: 'POST', headers,
       body: JSON.stringify({ contents: [{ parts: [{ text }] }], generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: body.lang === 'fr' ? 'Aoede' : 'Kore' } } } } }),
     });
-    if (!r.ok) return json({ error: 'tts ' + r.status }, 502);
+    if (!r.ok) return json({ error: 'tts ' + r.status }, 502, cors);
     const j = await r.json();
     const audio = j.candidates?.[0]?.content?.parts?.find((p) => p.inlineData)?.inlineData?.data;
-    return json({ audio });
+    return json({ audio }, 200, cors);
   }
 
   if (body.kind === 'transcribe') {
-    if (typeof body.audio !== 'string' || body.audio.length > 3000000) return json({ error: 'audio' }, 400);
+    if (typeof body.audio !== 'string' || body.audio.length > 3000000) return json({ error: 'audio' }, 400, cors);
     const model = env.GEMINI_MODEL || 'gemini-flash-latest';
     const r = await fetch(`${base}/${model}:generateContent`, {
       method: 'POST', headers,
       body: JSON.stringify({ systemInstruction: { parts: [{ text: `Transcribe the patient's spoken comment verbatim. The patient speaks ${label} (they may mix languages). Output only the transcription, no quotes, no notes.` }] },
         contents: [{ role: 'user', parts: [{ inline_data: { mime_type: String(body.mime || 'audio/webm').slice(0, 40), data: body.audio } }] }], generationConfig: { temperature: 0, maxOutputTokens: 400 } }),
     });
-    if (!r.ok) return json({ error: 'gemini ' + r.status }, 502);
+    if (!r.ok) return json({ error: 'gemini ' + r.status }, 502, cors);
     const j = await r.json();
-    return json({ text: (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim() });
+    return json({ text: (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim() }, 200, cors);
   }
 
   const kind = ['week', 'reply'].includes(body.kind) ? body.kind : 'set';
@@ -103,8 +163,8 @@ export async function onRequestPost({ request, env }) {
     method: 'POST', headers,
     body: JSON.stringify({ systemInstruction: { parts: [{ text: `${SYS[kind]} Always answer in ${label}.` }] }, contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.6, maxOutputTokens: 200 } }),
   });
-  if (!r.ok) return json({ error: 'gemini ' + r.status }, 502);
+  if (!r.ok) return json({ error: 'gemini ' + r.status }, 502, cors);
   const j = await r.json();
   const text = (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
-  return json({ text });
+  return json({ text }, 200, cors);
 }
