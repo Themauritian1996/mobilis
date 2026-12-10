@@ -8,9 +8,10 @@ import { LAY as LAY_DATA } from '../../../www/js/data/triage.js';
 import * as P from '../../../www/js/program.js';
 import { doseText } from '../../domains/rehab/training.ts';
 import { EQUIP_IDS, haveList, missing, alternatives } from '../../../www/js/equip.js';
-import { state, go, profile, todaySession, updateProfile, type Profile } from '../app-state.ts';
+import { state, go, profile, sessions, todaySession, updateProfile, type Profile } from '../app-state.ts';
 import { esc } from '../components/html.ts';
 import { icon, IC } from '../components/icons.ts';
+import { sessionCelebrationHtml } from '../components/session-celebration.ts';
 import { toast } from '../components/toast.ts';
 import { mountFigs, figSvg } from '../components/figures.ts';
 import { equipHelpHtml, bindEquipHelp, equipChipHtml } from './equipment-help.ts';
@@ -68,6 +69,14 @@ export function viewSession(): void {
   const weekLbl = pst
     ? `${t('pr_week', { n: pst.week })} · ${t('pr_phase', { n: pst.phaseIndex + 1, m: pst.phaseCount })}`
     : `${t('week')} ${week} · ${t('phase')} ${prof.phase || 1}`;
+  const celebration =
+    todo.length === 0 && done.size > 0
+      ? sessionCelebrationHtml({
+          exercisesDone: done.size,
+          streak: P.streak(prof, sessions()),
+          weeklyStats: P.weeklyStats(prof, sessions()),
+        })
+      : '';
 
   const row = (x: ProgramItem): string => {
     const ex = EXERCISES[x.id]!;
@@ -122,6 +131,7 @@ export function viewSession(): void {
       <h3 style="margin:6px 0 10px">${esc(layName(prof.pathology))}</h3>
       <div class="kpis"><div><b>${todo.length}</b><span>${t('exercises')}</span></div><div><b>~${mins(total)}</b><span>min</span></div><div><b>≤ ${path?.painMax ?? 4}</b><span>${t('sessPainMax')}</span></div></div>
     </div>
+    ${celebration}
     ${P.inFlare(prof) ? `<div class="banner neg" style="margin-top:10px">${icon('flame', 20)}<div><b>${t('flareOn')}</b><br>${t('flareOnD')}</div></div>` : ''}
     ${prof.rxNotes ? `<div class="banner" style="margin-top:10px">${icon('stetho', 20)}<div><b>${t('fromClinician')}</b><br>${esc(prof.rxNotes)}</div></div>` : ''}
     <h2>${t('sessEquip')}</h2>
