@@ -27,6 +27,7 @@ import { mountFigs } from '../components/figures.ts';
 import { nav } from '../components/nav.ts';
 import { sheet } from '../components/sheet.ts';
 import { ring } from '../components/design.ts';
+import { iosInstallCardHtml, bindIosInstall } from '../components/ios-install.ts';
 import { homeChipBadges } from './badges.ts';
 import { checkRxUpdate, layName } from './onboarding.ts';
 import { homeCardProm, bindHomeCardProm } from './proms.ts';
@@ -138,6 +139,7 @@ export function viewHome(): void {
       <div><b>${!isNil(ws.pain) ? ws.pain.toFixed(1) : '–'}</b><span>${t('avgPain')}</span></div>
       <div><b>${!isNil(ws.quality) ? Math.round(ws.quality * 100) + '%' : '–'}</b><span>${t('quality')}</span></div></div></div>
     ${isPatientView && homeChipBadges(badgeProf) ? `<div class="row wrap" style="margin-top:12px;gap:8px">${homeChipBadges(badgeProf)}</div>` : ''}
+    ${isPatientView ? iosInstallCardHtml() : ''}
 
     ${
       todayJournal
@@ -183,6 +185,7 @@ export function viewHome(): void {
   consentMaybe();
   bindHomeCardProm($app, go);
   bindHomeCardRom($app, go);
+  if (isPatientView) bindIosInstall($app);
   RPT?.bindHomeCardReport?.($app, go);
   $app.querySelectorAll<HTMLElement>('[data-jp]').forEach(
     (b) =>
