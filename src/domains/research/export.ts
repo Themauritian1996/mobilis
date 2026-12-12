@@ -46,8 +46,32 @@ function relativeDays(obs: readonly Observation[]): Map<Observation, number | nu
   return out;
 }
 
+/** Dédoublonne les observations avant export CSV : une ligne par (patient, échéance, mesure, condition) et par évaluation. */
+function dedupeObservations(obs: readonly Observation[]): Observation[] {
+  const byAssessment = new Map<string, Observation>();
+  const noId: Observation[] = [];
+  for (const o of obs) {
+    if (!o.assessmentId) {
+      noId.push(o);
+      continue;
+    }
+    const k = `${o.patientId}\0${o.timepointId}\0${o.measureId}\0${o.assessmentId}`;
+    const prev = byAssessment.get(k);
+    if (!prev || (!prev.condition && o.condition) || (prev.condition === o.condition && o.date > prev.date))
+      byAssessment.set(k, o);
+  }
+  const bySlot = new Map<string, Observation>();
+  for (const o of [...byAssessment.values(), ...noId]) {
+    const k = `${o.patientId}\0${o.timepointId}\0${o.measureId}\0${o.condition}`;
+    const prev = bySlot.get(k);
+    if (!prev || o.date > prev.date) bySlot.set(k, o);
+  }
+  return [...bySlot.values()];
+}
+
 /** CSV en format long : une ligne par patient × point dans le temps × mesure × condition. */
 export function toCsvLong(obs: readonly Observation[], opts: ExportOptions): string {
+  const unique = dedupeObservations(obs);
   const head = opts.anonymize ? ['research_id'] : ['research_id', 'patient_id', 'patient_name'];
   head.push(
     'timepoint',
@@ -63,8 +87,8 @@ export function toCsvLong(obs: readonly Observation[], opts: ExportOptions): str
     'date',
     'day_from_first',
   );
-  const rel = relativeDays(obs);
-  const rows = [...obs]
+  const rel = relativeDays(unique);
+  const rows = [...unique]
     .sort(
       (a, b) =>
         a.researchId.localeCompare(b.researchId) ||

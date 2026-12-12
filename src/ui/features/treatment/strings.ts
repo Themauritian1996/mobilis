@@ -710,6 +710,9 @@ export const STRINGS: FeatureStrings = {
     '有出处的规则、警示与适应症',
   ),
   adConfidence: s('confiance', 'confidence', 'confianza', 'confiança', 'الثقة', '置信度'),
+  conf_high: s('élevée', 'high', 'alta', 'alta', 'عالية', '高'),
+  conf_medium: s('moyenne', 'medium', 'media', 'média', 'متوسطة', '中'),
+  conf_low: s('faible', 'low', 'baja', 'baixa', 'منخفضة', '低'),
   adWarnings: s('Mises en garde', 'Warnings', 'Advertencias', 'Advertências', 'تحذيرات', '警示'),
   adIndications: s('Indications', 'Indications', 'Indicaciones', 'Indicações', 'المؤشرات', '适应症'),
   adCamera: s(

@@ -109,11 +109,21 @@ const dateFr = (iso: string): string => {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(lang() === 'fr' ? 'fr-CA' : 'en-CA');
 };
 /** Libellé lisible d'une métrique d'objectif (jamais l'identifiant interne). */
-const gm = (id: string): string => {
+export const gm = (id: string): string => {
   const k = `gm_${id}`;
   const v = t(k);
   return v === k ? id.replace(/_/g, ' ') : v;
 };
+
+/**
+ * Nettoie un texte affiché dans le plan (audit #20) : remplace `to_verify` par le libellé localisé (`à vérifier`) et
+ * les identifiants de référence bruts (`stenum2021`, `perera2006`, `yi1996`…) par leur citation lisible.
+ */
+export function cleanPlanText(text: string): string {
+  return text
+    .replace(/\bto_verify\b/g, () => t('toVerify'))
+    .replace(/\b([a-z]{2,}(?:19|20)\d{2})\b/g, (id) => referenceLabel(id));
+}
 const sideName = (s: Side | undefined): string => (s ? t(s === 'L' ? 'side_L' : 'side_R') : '');
 const exName = (id: string | undefined, fallback: string): string => {
   const e = id ? EX[id] : undefined;
@@ -176,7 +186,7 @@ function suggestionRow(a: TreatmentAction, checked: boolean): string {
   return `<li class="tx-sug"><label class="tx-check"><input type="checkbox" data-sa="${esc(a.id)}" ${checked ? 'checked' : ''}>
     <span class="tx-sug-body"><b>${esc(actionLabel(a))}</b>
     <span class="tx-chips">${metaChips(a)}${a.priority ? chip(t(`prio_${a.priority}`), `p-${a.priority}`) : ''}</span>
-    ${a.rationale ? `<small class="muted">${esc(a.rationale)}</small>` : ''}
+    ${a.rationale ? `<small class="muted">${esc(cleanPlanText(a.rationale))}</small>` : ''}
     ${refsHtml(a.refs)}</span></label></li>`;
 }
 
@@ -191,7 +201,7 @@ function goalRow(g: TreatmentGoal, checked: boolean | null): string {
     ${finding ? chip(`${t('defect')} : ${finding}`) : ''}
     ${g.determinantId ? chip(`${t('determinant')} : ${CAT.determinantNames[g.determinantId]}`) : ''}
     ${g.thresholdType === 'proposed_heuristic' || g.thresholdType === 'to_verify' ? chip(t('unvalidatedThreshold'), 'soft') : ''}</span>
-    ${g.note ? `<small class="muted">${esc(g.note)}</small>` : ''}${refsHtml(g.refs)}</span></label></li>`;
+    ${g.note ? `<small class="muted">${esc(cleanPlanText(g.note))}</small>` : ''}${refsHtml(g.refs)}</span></label></li>`;
 }
 
 function suggestionsCard(S: State, plan: TreatmentPlan): string {
@@ -226,7 +236,7 @@ function actionRow(a: TreatmentAction, editable: boolean, patientId: string): st
   return `<li class="tx-act" data-aid="${esc(a.id)}"><div class="tx-act-head"><b>${esc(actionLabel(a))}</b>
     ${editable ? `<button class="icon-btn" data-act="rm" aria-label="${t('remove')}">${icon('close', 18)}</button>` : ''}</div>
     <div class="tx-chips">${metaChips(a)}</div>
-    ${a.rationale ? `<small class="muted">${esc(a.rationale)}</small>` : ''}${refsHtml(a.refs)}
+    ${a.rationale ? `<small class="muted">${esc(cleanPlanText(a.rationale))}</small>` : ''}${refsHtml(a.refs)}
     ${
       editable
         ? `<div class="tx-fields"><label><span>${t('detail')}</span><input class="input" data-f="detail" value="${esc(a.detail ?? '')}" placeholder="${t('detailPh')}"></label>
@@ -330,7 +340,7 @@ function trackingCard(S: State, plan: TreatmentPlan): string {
         .join('');
       const margin =
         p.error !== null
-          ? `<small class="muted">${t('errorMargin')} ± ${num(p.error)} ${esc(unit)}${p.errorSource ? ` (${esc(p.errorSource)})` : ''}</small>`
+          ? `<small class="muted">${t('errorMargin')} ± ${num(p.error)} ${esc(unit)}${p.errorSource ? ` (${esc(cleanPlanText(p.errorSource))})` : ''}</small>`
           : '';
       const summary =
         p.latest === null
@@ -633,7 +643,7 @@ export async function renderPlan(ctx: FeatureRouteContext): Promise<void> {
               comparator: cmp,
               target,
               unit: m.unit,
-              label: `${m.label} ${cmp} ${num(target)} ${m.unit}${side && m.sided ? ` (${sideName(side)})` : ''}`,
+              label: `${gm(m.id)} ${cmp} ${num(target)} ${m.unit}${side && m.sided ? ` (${sideName(side)})` : ''}`,
               ...(side && m.sided ? { side } : {}),
               ...(due ? { dueDate: due as IsoDate } : {}),
             },
