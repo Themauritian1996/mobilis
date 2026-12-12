@@ -490,9 +490,11 @@ export function patientCaptureForm(base: CaptureFormState, heightCm: string): Ca
 }
 
 /**
- * Résultat montré au PATIENT (spec §10.8 et §10.10) : sans l'évaluation prothétique (clinicien et prothésiste), sans
- * défaut réservé au clinicien, et des suggestions limitées aux buts de restauration des déterminants (pas de toxine,
- * chirurgie, orthèse, ajustement de prothèse ni examen : ces options de la littérature restent dans la vue clinicien).
+ * Résultat montré au PATIENT (spec §10.8 et §10.10 ; audit #27) : sans l'évaluation prothétique (clinicien et
+ * prothésiste), sans défaut réservé au clinicien, sans causes ni diagnostics différentiels médicaux anxiogènes de la
+ * littérature (SLA, AVC, pathologies neurologiques lourdes), et avec des suggestions limitées aux buts de restauration
+ * des déterminants (pas de toxine, chirurgie, orthèse, ajustement de prothèse ni examen : ces éléments restent dans la
+ * vue clinicien).
  */
 export function patientSafeResult(r: StoredResult): StoredResult {
   const { prosthetic, ...rest } = r;
@@ -501,7 +503,13 @@ export function patientSafeResult(r: StoredResult): StoredResult {
     ...rest,
     findings: r.findings
       .filter((f) => f.audience !== 'clinician')
-      .map((f) => ({ ...f, suggestions: restorationGoals(f.determinants) })),
+      .map((f) => ({
+        ...f,
+        causes: [],
+        differentialNotes: [],
+        differentials: [],
+        suggestions: restorationGoals(f.determinants),
+      })),
   };
 }
 

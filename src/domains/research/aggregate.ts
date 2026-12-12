@@ -107,16 +107,27 @@ export function buildStudyData(
     const rid = researchIdOf(p, pid);
     const byTp = assessmentsByTimepoint(study, pid, assessments, followups);
     for (const tp of study.timepoints) {
-      const list = [...(byTp.get(tp.id) ?? [])].sort((a, b) => (a.performedAt < b.performedAt ? 1 : -1));
+      // Priorité 1 : captures faites directement dans le contexte de l'étude (`studyId` + `timepointId`).
+      // Priorité 2 : évaluations hors étude rattachées par date via `followUp.done[tp.id]`.
+      const isDirect = (a: Assessment): boolean => a.studyId === study.id && a.timepointId === tp.id;
+      const list = [...(byTp.get(tp.id) ?? [])].sort(
+        (a, b) => Number(isDirect(b)) - Number(isDirect(a)) || (a.performedAt < b.performedAt ? 1 : -1),
+      );
       for (const m of study.measures) {
         const seen = new Set<string>();
+        let hasDirect = false;
         for (const a of list) {
+          const direct = isDirect(a);
           const cond = conditionOf(a);
+          // Audit #26 : si une capture faite dans l'étude a déjà fourni cette mesure à cette échéance (avec ou sans
+          // condition), une évaluation hors étude sans condition rattachée par date ne doit pas créer de ligne en double.
+          if (!direct && hasDirect && cond === '') continue;
           if (seen.has(cond)) continue;
           if (m.kind === 'gait_curve') {
             const c = extractCurve(m, a);
             if (!c) continue;
             seen.add(cond);
+            if (direct) hasDirect = true;
             curves.push({
               patientId: pid,
               researchId: rid,
@@ -131,6 +142,7 @@ export function buildStudyData(
           const v = extractValue(m, a);
           if (!v) continue;
           seen.add(cond);
+          if (direct) hasDirect = true;
           observations.push({
             patientId: pid,
             researchId: rid,

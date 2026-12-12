@@ -4,7 +4,14 @@
  * significatif ou non, vers la norme ou non, changements de statut des déterminants et des défauts, courbes
  * superposées. Annotation de la comparaison (document `annotations` avec les deux identifiants).
  */
-import { compareAssessments, GAIT_FINDINGS, DETERMINANTS } from '../../../domains/gait/index.ts';
+import {
+  compareAssessments,
+  DEFAULT_GAIT_CONFIG,
+  DETERMINANTS,
+  GAIT_FINDINGS,
+  withConfig,
+  type GaitConfig,
+} from '../../../domains/gait/index.ts';
 import type { Assessment } from '../../../core/types/clinical.ts';
 import type { FeatureRouteContext } from '../registry.ts';
 import { profile } from '../../app-state.ts';
@@ -23,6 +30,30 @@ const label = (a: Assessment): string => {
   const note = c['modification'] ?? c['instruction'];
   return `${dateLabel(a.performedAt, loc())}${note ? ` — ${note}` : ''}`;
 };
+
+const recordedCycles = (a: Pick<Assessment, 'conditions'>, r: Pick<StoredResult, 'capture'>): number | null => {
+  const fromCapture = r.capture?.targetCycles;
+  if (typeof fromCapture === 'number' && Number.isFinite(fromCapture) && fromCapture > 0)
+    return Math.round(fromCapture);
+  const raw = a.conditions?.['targetCycles'];
+  const parsed = raw ? Number(raw) : NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null;
+};
+
+/**
+ * Configuration de cycles transmise à `compareAssessments` (audit #14) : reprend le réglage `targetCycles` enregistré
+ * sur les évaluations comparées (le plus exigeant des deux si différents, jamais sous le minimum par défaut).
+ */
+export function compareConfigFor(
+  a: Pick<Assessment, 'conditions'>,
+  ra: Pick<StoredResult, 'capture'>,
+  b: Pick<Assessment, 'conditions'>,
+  rb: Pick<StoredResult, 'capture'>,
+): GaitConfig {
+  const ca = recordedCycles(a, ra) ?? DEFAULT_GAIT_CONFIG.minCyclesPerSide;
+  const cb = recordedCycles(b, rb) ?? DEFAULT_GAIT_CONFIG.minCyclesPerSide;
+  return withConfig({ minCyclesPerSide: Math.max(DEFAULT_GAIT_CONFIG.minCyclesPerSide, ca, cb) });
+}
 
 function sideBySide(a: Assessment, b: Assessment): string {
   const col = (tag: string, x: Assessment): string => {
@@ -72,7 +103,7 @@ export async function renderCompare(ctx: FeatureRouteContext): Promise<void> {
     root.innerHTML = errorCard(t('cmp_title'), t('res_notGait'), `#/patient/${A.patientId}`);
     return;
   }
-  const cmp = compareAssessments(ra.analyses, rb.analyses);
+  const cmp = compareAssessments(ra.analyses, rb.analyses, compareConfigFor(A, ra, B, rb));
   const L = langId();
   const findName = (id: string): string => {
     const f = GAIT_FINDINGS.find((x) => x.id === id);
