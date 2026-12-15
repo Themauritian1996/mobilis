@@ -13,7 +13,7 @@ import {
   type DictationHandlers,
   type DictationSession,
 } from '../../../platform/speech.ts';
-import { aiCount, aiKey, imageConsent, settings } from '../../db/local/settings.ts';
+import { aiCount, aiKey, aiProxy, imageConsent, settings } from '../../db/local/settings.ts';
 import { aiAvailable, callProxy, genFetch, gemini, isModelDead, markModelDead } from './index.ts';
 
 // ---------- Dictée du commentaire ----------
@@ -189,9 +189,10 @@ export async function speakRich(text: string, { lang = getAiLang() }: { lang?: s
       if (!r) throw new Error('no tts');
     } else {
       if (!CONFIG.coachEndpoint) throw new Error('no endpoint');
+      const token = aiProxy()?.token;
       r = await fetch(coachUrl(), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(token ? { 'x-mobilis-token': token } : {}) },
         body: JSON.stringify({ kind: 'tts', text, lang, langLabel: langInfo(lang).label }),
       });
     }

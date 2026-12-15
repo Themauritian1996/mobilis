@@ -373,6 +373,7 @@ export async function viewClinic(): Promise<void> {
     each('[data-cfilt]', (b) => {
       clinicFilter = dsv(b, 'cfilt') as PatientAlertFilter;
       renderList();
+      box.querySelector<HTMLElement>(`[data-cfilt="${clinicFilter}"]`)?.focus();
     });
     each('[data-share]', (b) => {
       const rx = find(dsv(b, 'share'));

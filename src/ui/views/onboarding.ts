@@ -546,11 +546,12 @@ function flagsScreen(o: OnboardState, next: () => unknown, bind: () => void): vo
 
 // ---------- Programme envoyé par le clinicien ----------
 export function viewCodeEntry(): void {
-  $app().innerHTML = `<section class="screen"><div class="topbar"><button class="icon-btn" onclick="history.back()" aria-label="${t('back')}">${icon('back', 20)}</button><h1>${t('enterCode')}</h1></div>
+  $app().innerHTML = `<section class="screen"><div class="topbar"><button class="icon-btn" type="button" data-back aria-label="${t('back')}">${icon('back', 20)}</button><h1>${t('enterCode')}</h1></div>
     <p class="muted">${t('codeSub')}</p>
     <label class="field"><span>${t('codeLabel')}</span><input class="input tnum" id="code" autocomplete="off" autocapitalize="characters" placeholder="ABC-234" style="font-size:24px;letter-spacing:.12em;text-align:center"></label>
     <p class="err" id="err" hidden></p>
     <button class="btn" id="go">${t('next')}</button></section>`;
+  $app().querySelector<HTMLElement>('[data-back]')!.onclick = () => history.back();
   const c = $app().querySelector<HTMLInputElement>('#code')!;
   $app().querySelector<HTMLElement>('#go')!.onclick = () => {
     const v: string = store.cleanCode(c.value);

@@ -324,6 +324,19 @@ describe('sécurité web : CSP active et zéro script inline dans www/index.html
     expect(html).toContain('<script src="js/boot.js"></script>');
     expect(fs.existsSync(path.join(ROOT, 'www/js/boot.js'))).toBe(true);
 
+    const authHtml = fs.readFileSync(path.join(ROOT, 'www/auth.html'), 'utf8');
+    const authScripts = [...authHtml.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+    expect(authScripts.length).toBeGreaterThanOrEqual(1);
+    for (const [, attrs = '', content = ''] of authScripts) {
+      expect(attrs).toMatch(/\bsrc=["'][^"']+["']/i);
+      expect(content.trim()).toBe('');
+    }
+    expect(authHtml).toContain('<script type="module" src="js/auth-apk.js"></script>');
+    expect(fs.existsSync(path.join(ROOT, 'www/js/auth-apk.js'))).toBe(true);
+
+    const onboarding = fs.readFileSync(path.join(ROOT, 'src/ui/views/onboarding.ts'), 'utf8');
+    expect(onboarding).not.toMatch(/\bonclick=/i);
+
     const sw = fs.readFileSync(path.join(ROOT, 'www/sw.js'), 'utf8');
     const coreMatch = sw.match(/const CORE = \[([\s\S]*?)\];/);
     expect(coreMatch).not.toBeNull();

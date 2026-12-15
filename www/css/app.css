@@ -154,6 +154,7 @@ h3 { font-size: var(--fs-lg); font-weight: 700; line-height: 1.25; margin: 0 0 4
 .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
 .days button { width: 100%; min-height: 44px; padding: 0; border-radius: var(--r-pill); border: 1px solid var(--line-strong); background: var(--surface); font-weight: 700; font-size: var(--fs-sm); color: var(--ink-2); display: grid; place-items: center; }
 .days button.on { background: var(--brand); color: var(--on-brand); border-color: var(--brand); }
+@media (max-width: 420px) { .days { gap: 2px; } }
 
 /* ---------- Barres, anneaux ---------- */
 .bar { height: 6px; border-radius: 6px; background: var(--surface-2); overflow: hidden; }
