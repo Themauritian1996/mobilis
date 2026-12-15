@@ -26,6 +26,7 @@ import {
 import { normalBand, type NormalBand } from './normal-band.ts';
 import type { ChartSeries } from './charts.ts';
 import { FPS_MIN, FPS_RECOMMENDED } from './live.ts';
+import { STRINGS } from './strings.ts';
 
 // ---------------------------------------------------------------------------------------------------- Nombres
 export function fmtNum(v: number | null | undefined, decimals: number, locale = 'fr-CA'): string {
@@ -44,6 +45,23 @@ export function fmtSigned(v: number | null | undefined, decimals: number, locale
 }
 
 export const sideKey = (s: Side): 'left' | 'right' => (s === 'L' ? 'left' : 'right');
+
+/** Abréviation localisée d'un côté (`G`/`D` en français, `L`/`R` en anglais, etc. selon `strings.ts`). */
+export function sideAbbrev(side: Side, lang = 'fr'): string {
+  const entry = STRINGS[side === 'L' ? 'side_L' : 'side_R'] as Readonly<Record<string, string | undefined>> | undefined;
+  const base = lang.toLowerCase().split(/[-_]/)[0] ?? 'fr';
+  return entry?.[base] ?? entry?.['en'] ?? entry?.['fr'] ?? side;
+}
+
+/**
+ * Remplace les suffixes bruts `(L)` / `(R)` (ou `(L, …)` / `(R, …)`) produits par le moteur dans les explications
+ * par l'abréviation localisée de la langue courante (`(G)` / `(D)` en français, `(L)` / `(R)` en anglais, etc.).
+ */
+export function localizeSideTags(text: string, lang = 'fr'): string {
+  const l = sideAbbrev('L', lang);
+  const r = sideAbbrev('R', lang);
+  return text.replace(/\(([LR])(\)|,\s)/g, (_m, s: string, tail: string) => `(${s === 'L' ? l : r}${tail}`);
+}
 
 // ---------------------------------------------------------------------------------------------------- Qualité de capture
 export interface ViewQuality {
@@ -284,14 +302,14 @@ export function determinantViews(
         n: d.n,
         name: lang === 'fr' ? d.name_fr : (info?.name_en ?? d.name_fr),
         status: d.status,
-        explanation: d.explanation,
+        explanation: localizeSideTags(d.explanation, lang),
         indicators: d.indicators.map((i) => ({
-          label: i.label,
+          label: localizeSideTags(i.label, lang),
           side: i.side ?? null,
           valueText: i.value === null ? '–' : `${fmtNum(i.value, i.unit === 'm' ? 3 : 1, locale)} ${i.unit}`,
           target: i.target,
           status: i.status,
-          explanation: i.explanation,
+          explanation: localizeSideTags(i.explanation, lang),
           confidencePct: Math.round(i.confidence * 100),
           estimate: i.estimate,
           targetToVerify: i.targetStatus === 'to_verify',
@@ -327,7 +345,7 @@ export interface JointPhaseTable {
   }[];
 }
 
-export function jointPhaseTable(list: readonly JointPhaseResult[], locale = 'fr-CA'): JointPhaseTable {
+export function jointPhaseTable(list: readonly JointPhaseResult[], locale = 'fr-CA', lang = locale): JointPhaseTable {
   const present = new Set(list.map((x) => x.phase));
   const phases = PHASE_ORDER.filter((p) => present.has(p));
   for (const p of present) if (!phases.includes(p)) phases.push(p);
@@ -346,8 +364,8 @@ export function jointPhaseTable(list: readonly JointPhaseResult[], locale = 'fr-
           return {
             status: i.status,
             valueText: i.value === null ? '–' : `${fmtNum(i.value, 1, locale)}${i.unit === '°' ? '°' : ` ${i.unit}`}`,
-            label: i.label,
-            explanation: i.explanation,
+            label: localizeSideTags(i.label, lang),
+            explanation: localizeSideTags(i.explanation, lang),
             target: i.target,
             estimate: i.estimate,
             confidencePct: Math.round(i.confidence * 100),
@@ -421,7 +439,7 @@ export interface FindingView {
   readonly evidenceLevel: string | null;
 }
 
-export function criterionView(c: CriterionResult, locale = 'fr-CA'): CriterionView {
+export function criterionView(c: CriterionResult, locale = 'fr-CA', lang = locale): CriterionView {
   const u = c.unit === '°' ? '°' : ` ${c.unit}`;
   const d = c.unit === 'm' ? 3 : 1;
   const t = (v: number | null): string | null => (v === null ? null : `${fmtNum(v, d, locale)}${u}`);
@@ -429,7 +447,7 @@ export function criterionView(c: CriterionResult, locale = 'fr-CA'): CriterionVi
     id: c.id,
     status: c.status,
     role: c.role,
-    text: c.text,
+    text: localizeSideTags(c.text, lang),
     valueText: t(c.value) ?? '–',
     anomalyText: t(c.anomalyThreshold),
     confidentText: t(c.confidentThreshold),
@@ -446,8 +464,8 @@ export function differentialView(d: DifferentialResult, lang: string, locale = '
     kind: d.kind,
     name: lang === 'fr' ? d.name_fr : d.name_en,
     lean: d.lean,
-    supports: d.supports.map((c) => criterionView(c, locale)),
-    against: d.against.map((c) => criterionView(c, locale)),
+    supports: d.supports.map((c) => criterionView(c, locale, lang)),
+    against: d.against.map((c) => criterionView(c, locale, lang)),
     causes: d.causes,
     references: d.refs,
     unvalidated: d.unvalidatedThresholds.length > 0,
@@ -484,15 +502,15 @@ export function findingViews(list: readonly FindingResult[], lang: string, local
         side: f.side,
         status: f.status,
         confidencePct: Math.round(f.score * 100),
-        why: f.why.map((c) => criterionView(c, locale)),
+        why: f.why.map((c) => criterionView(c, locale, lang)),
         causes: f.causes,
         suggestions: f.suggestions,
         references: f.references,
         determinants: f.determinants,
         camera2dLimits: f.camera2dLimits,
         // Texte du critère (jamais son identifiant interne ni le code « proposed_heuristic »).
-        unvalidated: f.unvalidatedThresholds.map(
-          (u) => f.criteria.find((c) => c.id === u.criterion)?.text ?? u.criterion,
+        unvalidated: f.unvalidatedThresholds.map((u) =>
+          localizeSideTags(f.criteria.find((c) => c.id === u.criterion)?.text ?? u.criterion, lang),
         ),
         estimate: f.estimate,
         evidenceLevel: f.evidenceLevel,

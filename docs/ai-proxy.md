@@ -14,7 +14,7 @@ But : permettre à tes patients d'utiliser le coach IA de Mobilis **sans saisir 
 | Conseil de placement / de position de départ sur image | oui |
 | **Coach en direct par vidéo (Gemini Live, WebSocket)** | **non** : un WebSocket ne passe pas par cette fonction simple. Avec l'accès partagé par relais, l'app utilise automatiquement le **coach précis** à la place (le patient en est informé dans Profil). |
 
-Le relais n'accepte que : les modèles `gemini-*-flash` / `flash-lite` / `*-tts` (liste modifiable), au plus 8 `contents`, 4,5 Mo par requête, 1 500 jetons de sortie, et seulement avec un **jeton valide**.
+Le relais n'accepte que : les modèles `gemini-*-flash` / `flash-lite` / `*-tts` (liste modifiable), au plus 8 `contents`, 4,5 Mo par requête, 1 500 jetons de sortie, et seulement avec un **jeton valide** sur **toutes** les routes (`gen`, `tts`, `transcribe`, `set`, `week`, `reply`) dès que `PATIENT_TOKENS` ou `TOKEN_SECRET` est configuré. Sans jeton configuré, `gen` reste fermé (`401`) et les routes du site refusent en `403` toute origine tierce (seules la même origine et l'APK Capacitor `https://localhost` / `http://localhost` / `capacitor://localhost` sont acceptées).
 
 ## Étape 1 : obtenir une clé Gemini
 1. Va sur https://aistudio.google.com/apikey et crée une clé (de préférence une clé **dédiée à Mobilis**).
@@ -29,9 +29,10 @@ Le relais n'accepte que : les modèles `gemini-*-flash` / `flash-lite` / `*-tts`
    - **un** des deux modes de jeton :
      - `PATIENT_TOKENS` : une liste de jetons séparés par des virgules, ex. `kine-2026-a,kine-2026-b` (le plus simple : un jeton par groupe de patients ; retire-en un pour couper l'accès) ;
      - ou `TOKEN_SECRET` : un long secret au hasard ; les jetons sont alors générés avec une date d'expiration (voir ci-dessous).
-   - facultatif : `ALLOWED_MODELS` (liste exacte de modèles autorisés), `GEMINI_MODEL`.
+   - recommandé en production : `ALLOWED_ORIGINS` (origines web autorisées séparées par des virgules, ex. `https://themauritian1996.github.io,https://mon-domaine.ca` — la même origine et l'APK `https://localhost` / `http://localhost` / `capacitor://localhost` restent autorisés ; toute autre origine reçoit `403`, et la réponse renvoie `Vary: Origin`).
+   - facultatif : `ALLOWED_MODELS` (liste exacte de modèles autorisés), `GEMINI_MODEL`, `ALLOW_PUBLIC_COACH` (`true` uniquement si tu veux laisser les routes `set` / `week` / `reply` / `tts` / `transcribe` accessibles sans jeton ni contrôle d'origine tiers — déconseillé ; `gen` exige toujours un jeton).
 5. Redéploie (Déploiements → Réessayer) pour que les secrets soient pris en compte.
-6. Test : `curl -X POST https://<ton-projet>.pages.dev/api/coach -H "Content-Type: application/json" -d '{"kind":"gen"}'` doit répondre `401 jeton invalide`.
+6. Test : `curl -X POST https://<ton-projet>.pages.dev/api/coach -H "Content-Type: application/json" -d '{"kind":"gen"}'` (et de même avec `{"kind":"set"}` lorsque `PATIENT_TOKENS` ou `TOKEN_SECRET` est défini) doit répondre `401 jeton invalide`.
 
 ### Jetons avec expiration (mode `TOKEN_SECRET`)
 Dans un terminal avec Node.js (remplace le secret et la date) :

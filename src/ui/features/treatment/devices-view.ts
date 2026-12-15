@@ -84,16 +84,32 @@ interface State {
 const refList = (refs: readonly string[]): string =>
   refs.length ? `<span class="tx-refs">${refs.map((r) => esc(referenceLabel(r))).join(' · ')}</span>` : '';
 
+const confidenceLabel = (c: string): string => {
+  const k = `conf_${c}`;
+  const v = t(k);
+  return v === k ? c : v;
+};
+
+/**
+ * Nettoie un texte clinique avant affichage (audit #20) : remplace le marqueur interne `to_verify` par le libellé
+ * localisé (`à vérifier`) et les identifiants de référence bruts (`yi1996`, `sehgal2021`…) par leur citation lisible.
+ */
+export function cleanDeviceText(text: string): string {
+  return text
+    .replace(/\bto_verify\b/g, () => t('toVerify'))
+    .replace(/\b([a-z]{2,}(?:19|20)\d{2})\b/g, (id) => referenceLabel(id));
+}
+
 function guideHtml(S: State): string {
   const g = deviceGuide(S.device);
   const hold = holdSide(S.device, S.affected);
   return `<section class="card tx-card" aria-labelledby="ad-guide-h"><h2 id="ad-guide-h">${esc(g.name[lang()])}</h2>
-    <p class="small muted">${esc(PRINCIPLE)}</p>
+    <p class="small muted">${esc(cleanDeviceText(PRINCIPLE))}</p>
     <h3>${t('adLandmarks')}</h3>
     <ul class="tx-list">${g.landmarks
       .map(
         (l) =>
-          `<li class="tx-act"><div class="tx-act-head"><b>${t(`lm_${l.id}`)}</b><span class="tx-chip ${l.role === 'primary' ? 'info' : 'soft'}">${t(l.role === 'primary' ? 'adPrimary' : 'adAlternative')}</span></div><p class="small">${esc(l.text)}</p>${refList(l.refs)}</li>`,
+          `<li class="tx-act"><div class="tx-act-head"><b>${t(`lm_${l.id}`)}</b><span class="tx-chip ${l.role === 'primary' ? 'info' : 'soft'}">${t(l.role === 'primary' ? 'adPrimary' : 'adAlternative')}</span></div><p class="small">${esc(cleanDeviceText(l.text))}</p>${refList(l.refs)}</li>`,
       )
       .join('')}</ul>
     <h3>${t('adSide')}</h3>
@@ -102,18 +118,18 @@ function guideHtml(S: State): string {
     <ol class="tx-steps">${g.sequence
       .map(
         (s) =>
-          `<li>${esc(s.text)} ${refList(s.refs)}${s.status === 'to_verify' ? ` <span class="tx-chip soft">${t('toVerify')}</span>` : ''}</li>`,
+          `<li>${esc(cleanDeviceText(s.text))} ${refList(s.refs)}${s.status === 'to_verify' ? ` <span class="tx-chip soft">${t('toVerify')}</span>` : ''}</li>`,
       )
       .join('')}</ol>
     <details class="tx-more"><summary>${t('adRules')}</summary><ul class="tx-list">${g.rules
       .map(
         (r) =>
-          `<li class="small">${esc(r.rule)} <span class="tx-refs">${esc(referenceLabel(r.ref))} · ${t('adConfidence')} ${esc(r.confidence)}</span></li>`,
+          `<li class="small">${esc(cleanDeviceText(r.rule))} <span class="tx-refs">${esc(referenceLabel(r.ref))} · ${t('adConfidence')} ${esc(confidenceLabel(r.confidence))}</span></li>`,
       )
       .join('')}</ul>
-      ${g.warnings.length ? `<h3>${t('adWarnings')}</h3><ul class="tx-list">${g.warnings.map((w) => `<li class="small">${esc(w)}</li>`).join('')}</ul>` : ''}
-      <h3>${t('adIndications')}</h3><ul class="tx-list">${g.indications.map((w) => `<li class="small">${esc(w)}</li>`).join('')}</ul></details>
-    ${g.formulaNotice ? `<p class="tx-notice small">${icon('shield', 16)} ${esc(g.formulaNotice)}</p>` : ''}</section>`;
+      ${g.warnings.length ? `<h3>${t('adWarnings')}</h3><ul class="tx-list">${g.warnings.map((w) => `<li class="small">${esc(cleanDeviceText(w))}</li>`).join('')}</ul>` : ''}
+      <h3>${t('adIndications')}</h3><ul class="tx-list">${g.indications.map((w) => `<li class="small">${esc(cleanDeviceText(w))}</li>`).join('')}</ul></details>
+    ${g.formulaNotice ? `<p class="tx-notice small">${icon('shield', 16)} ${esc(cleanDeviceText(g.formulaNotice))}</p>` : ''}</section>`;
 }
 
 function adviceOf(S: State): Adjustment | null {
@@ -140,8 +156,8 @@ function resultHtml(S: State, canSave: boolean): string {
       <button class="btn" data-act="save" ${S.saved ? 'disabled' : ''}>${icon('check', 18)} ${S.saved ? t('adSaved') : t('adSave')}</button>
       <button class="btn ghost" data-act="measure">${icon('cam', 18)} ${t('adRemeasure')}</button></div>
     <p class="small muted">${canSave ? t('adSaveHintClin') : t('adSaveHintPatient')}</p>
-    <details class="tx-more"><summary>${t('adLimits')}</summary><ul class="tx-list">${CAMERA_LIMITS.map((l) => `<li class="small">${esc(l)}</li>`).join('')}
-    <li class="small">${esc(CAMERA_ELBOW_ERROR.source)}</li></ul></details></section>`;
+    <details class="tx-more"><summary>${t('adLimits')}</summary><ul class="tx-list">${CAMERA_LIMITS.map((l) => `<li class="small">${esc(cleanDeviceText(l))}</li>`).join('')}
+    <li class="small">${esc(cleanDeviceText(CAMERA_ELBOW_ERROR.source))}</li></ul></details></section>`;
 }
 
 function html(S: State, canSave: boolean): string {

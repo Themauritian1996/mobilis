@@ -17,6 +17,7 @@
 .tx-act-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tx-act-head h2 { margin: 0; }
 .tx-act .icon-btn, .tx-goal .icon-btn { min-width: 44px; min-height: 44px; }
+.tx-act .link { display: inline-flex; align-items: center; min-height: 44px; justify-self: start; }
 .tx-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .tx-chip { display: inline-block; padding: 2px 8px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--ink-2); font-size: var(--fs-xs); font-weight: 600; }
 .tx-chip.mono { font-variant-numeric: tabular-nums; }

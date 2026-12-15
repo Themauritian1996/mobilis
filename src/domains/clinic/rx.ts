@@ -353,6 +353,18 @@ export function rxPayload(f: RxForm): StoredRx {
   } as StoredRx;
 }
 
+/** Réglage initial du partage IA dans l'éditeur clinicien : toujours en mode relais sécurisé (aucune clé brute). */
+export function defaultProxyAi(saved?: Partial<RxAi> | null): RxAi {
+  const fromProxy = saved?.mode === 'proxy';
+  return {
+    mode: 'proxy',
+    proxy: fromProxy ? saved.proxy || '' : '',
+    token: fromProxy ? saved.token || '' : '',
+    until: saved?.until || '',
+    cap: saved?.cap || 40,
+  };
+}
+
 /** Accès IA nettoyé, ou null s'il est invalide (proxy sans https). */
 export function cleanSharedAi(ai: RxAi): RxAi | null {
   const c = store.cleanAI(ai) as RxAi | null;

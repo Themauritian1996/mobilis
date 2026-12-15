@@ -6,22 +6,14 @@ import { getRecordsDb } from '../../../services/db/records.ts';
 import { icon } from '../../components/icons.ts';
 import { esc } from '../../components/html.ts';
 import { nav } from '../../components/nav.ts';
+import { ensureFeatureCss } from '../feature-css.ts';
 import { t } from './strings.ts';
 
 export const lang = (): Lang => (getLang() === 'en' ? 'en' : 'fr');
 
-let cssLoaded = false;
 /** Charge www/css/prosthetics.css au premier rendu (un seul <link>). */
 export function ensureCss(): void {
-  if (cssLoaded || typeof document === 'undefined') return;
-  if (!document.querySelector('link[data-prosthetics-css]')) {
-    const l = document.createElement('link');
-    l.rel = 'stylesheet';
-    l.href = 'css/prosthetics.css';
-    l.dataset['prostheticsCss'] = '1';
-    document.head.appendChild(l);
-  }
-  cssLoaded = true;
+  ensureFeatureCss('prosthetics');
 }
 
 export const db = () => getRecordsDb();

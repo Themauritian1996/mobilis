@@ -17,6 +17,7 @@ import { profile } from '../../app-state.ts';
 import { esc } from '../../components/html.ts';
 import { icon } from '../../components/icons.ts';
 import { makeT } from '../i18n.ts';
+import { ensureFeatureCss } from '../feature-css.ts';
 import { currentUid } from '../session-user.ts';
 import { METRIC_LABELS, PHASE_LABELS, STRINGS } from './strings.ts';
 
@@ -29,12 +30,7 @@ export const bi = (x: { fr: string; en: string } | string | undefined | null): s
 
 /** Charge la feuille de style du volet une seule fois (ne modifie pas index.html). */
 export function ensureCss(): void {
-  if (typeof document === 'undefined' || document.getElementById('css-research')) return;
-  const l = document.createElement('link');
-  l.id = 'css-research';
-  l.rel = 'stylesheet';
-  l.href = 'css/research.css';
-  document.head.appendChild(l);
+  ensureFeatureCss('research');
 }
 
 export const db = (): DatabasePort => getRecordsDb();

@@ -145,6 +145,31 @@ describe('agrégation', () => {
     expect(s[1]).toMatchObject({ n: 1, deltaMean: -6 });
   });
 
+  it('audit #26 : une évaluation hors étude rattachée par date ne crée pas de doublon sans condition face à une capture d’étude', () => {
+    const inStudy = A('s_t0', 'p1', 't0', 7, '2026-01-01T09:00:00Z', 'pieds nus');
+    const outOfStudy = metricAssessment('ext_t0', 'p1', '2026-01-01T10:00:00Z', [{ metricId: 'pain_nrs', value: 7 }], {
+      kind: 'custom',
+    });
+    const fu: FollowUp = {
+      schemaVersion: 1,
+      id: 'f1' as FollowUpId,
+      patientId: 'p1' as PatientId,
+      studyId: 's1' as StudyId,
+      setBy: 'clinician',
+      anchorDate: '2026-01-01' as IsoDate,
+      measures: study.measures,
+      timepoints: study.timepoints,
+      done: { t0: ['ext_t0' as never] },
+      createdAt: T,
+      updatedAt: T,
+      ownerUid: 'clin',
+    };
+    const d = buildStudyData(study, [patient('p1', 'R-001')], [inStudy, outOfStudy], [fu]);
+    const rows = d.observations.filter((o) => o.patientId === 'p1' && o.timepointId === 't0' && o.measureId === 'pain');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ assessmentId: 's_t0', condition: 'pieds nus', value: 7 });
+  });
+
   it('écart-type d’échantillon', () => {
     expect(sampleSd([1])).toBeNull();
     expect(sampleSd([2, 4, 4, 4, 5, 5, 7, 9])).toBeCloseTo(2.138, 3);

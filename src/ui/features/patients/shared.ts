@@ -7,31 +7,19 @@ import type { ShareState } from '../../../services/db/sync/records-sync.ts';
 import { profile, state } from '../../app-state.ts';
 import { esc } from '../../components/html.ts';
 import { icon } from '../../components/icons.ts';
+import { ensureFeatureCss } from '../feature-css.ts';
+import { currentUid } from '../session-user.ts';
 import { tp } from './strings.ts';
 
-let cssLoaded = false;
 /** Charge www/css/patients.css au premier rendu (un seul <link>). */
 export function ensureCss(): void {
-  if (cssLoaded || typeof document === 'undefined') return;
-  if (!document.querySelector('link[data-patients-css]')) {
-    const l = document.createElement('link');
-    l.rel = 'stylesheet';
-    l.href = 'css/patients.css';
-    l.dataset['patientsCss'] = '1';
-    document.head.appendChild(l);
-  }
-  cssLoaded = true;
+  ensureFeatureCss('patients');
 }
 
 export const db = () => getRecordsDb();
 export const role = (): string | undefined => profile()?.role;
 /** uid propriétaire des documents écrits par ce compte (même règle que la base synchronisée). */
-export const myUid = (): string => {
-  const r = accountRecords();
-  if (r) return r.current().uid;
-  const u = state.user;
-  return u ? (u.local ? 'local' : u.uid) : 'anon';
-};
+export const myUid = currentUid;
 export const isOnlineAccount = (): boolean => !!state.user && !state.user.local;
 export const nowIso = (): string => new Date().toISOString();
 

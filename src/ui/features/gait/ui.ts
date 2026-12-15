@@ -7,6 +7,7 @@ import { getLang, locale } from '../../../core/i18n/engine.ts';
 import { esc } from '../../components/html.ts';
 import { icon } from '../../components/icons.ts';
 import { makeT } from '../i18n.ts';
+import { ensureFeatureCss } from '../feature-css.ts';
 import { STRINGS } from './strings.ts';
 import { citation, statusClass } from './present.ts';
 
@@ -14,17 +15,9 @@ export const t = makeT(STRINGS);
 export const langId = (): string => getLang();
 export const loc = (): string => locale();
 
-let cssDone = false;
 /** Ajoute `css/gait.css` au premier rendu (le HTML de l'application n'est pas modifié). */
 export function ensureCss(): void {
-  if (cssDone || typeof document === 'undefined') return;
-  cssDone = true;
-  if (document.querySelector('link[data-gait-css]')) return;
-  const l = document.createElement('link');
-  l.rel = 'stylesheet';
-  l.href = 'css/gait.css';
-  l.dataset['gaitCss'] = '1';
-  document.head.appendChild(l);
+  ensureFeatureCss('gait');
 }
 
 /** Bandeau du volet (sécurité clinique). */

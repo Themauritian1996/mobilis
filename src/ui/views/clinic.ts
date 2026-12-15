@@ -19,6 +19,7 @@ import {
   type WatchedPatient,
   DAYS_BY_FREQ,
   cleanSharedAi,
+  defaultProxyAi,
   levelIn,
   linkOf,
   moveId,
@@ -41,6 +42,15 @@ import {
   trialRx,
   watchCount,
 } from '../../domains/clinic/rx.ts';
+import {
+  type PatientAlert,
+  type PatientAlertFilter,
+  alertPriority,
+  evaluatePatientAlerts,
+  filterPatientsByAlert,
+  sortPatientsByAlerts,
+  summarizeAlerts,
+} from '../../domains/clinic/alerts.ts';
 import { doseText } from '../../domains/rehab/training.ts';
 import { clinicPanelRom, rxSectionRom } from './rom.ts';
 import { suggestFor, testInfo } from '../../domains/outcomes/rom.ts';
@@ -85,28 +95,56 @@ const RX_PARTIAL_D = {
   fr: "Désactive pour exiger l'amplitude complète (≥ 60 %) pour cet exercice.",
   en: 'Turn off to require near-full range (≥ 60%) for this exercise.',
 };
+const AI_LEGACY_KEY_BANNER = {
+  fr: 'Ce programme utilise une ancienne clé Gemini brute. Pour protéger votre clé, passez au relais sécurisé ci-dessous.',
+  en: 'This program uses a legacy raw Gemini key. To keep your key safe, switch to the secure relay below.',
+};
+const AI_LEGACY_SWITCH = {
+  fr: 'Passer au relais sécurisé',
+  en: 'Switch to secure relay',
+};
+const CLINIC_FILTER_LABEL = { fr: 'Filtrer les patients', en: 'Filter patients' };
+const CLINIC_FILTERS: readonly {
+  readonly id: PatientAlertFilter;
+  readonly label: { readonly fr: string; readonly en: string };
+}[] = [
+  { id: 'all', label: { fr: 'Tous', en: 'All' } },
+  { id: 'alerts', label: { fr: 'Alertes', en: 'Alerts' } },
+  { id: 'pain', label: { fr: 'Douleur', en: 'Pain' } },
+  { id: 'inactive', label: { fr: 'Inactifs', en: 'Inactive' } },
+];
+const ALERT_EMPTY = {
+  fr: 'Aucun patient ne correspond à ce filtre.',
+  en: 'No patients match this filter.',
+};
+const ALERT_FLARE = { fr: 'Poussée', en: 'Flare-up' };
+const ALERT_PAIN_HIGH = { fr: 'Douleur élevée', en: 'High pain' };
+const ALERT_PAIN_UP = { fr: 'Douleur en hausse', en: 'Rising pain' };
+const ALERT_INACTIVE = { fr: 'Inactif {n} j', en: 'Inactive {n}d' };
+let clinicFilter: PatientAlertFilter = 'all';
 const dsv = (el: HTMLElement, k: string): string => el.dataset[k] ?? '';
 
 /** Zone de saisie lue par un champ de formulaire. */
 const valueOf = (e: Event): string => (e.target as HTMLInputElement).value;
 
-// ---------- Partage de l'accès IA (désactivé par défaut) ----------
-// rx.ai = { mode: 'proxy' | 'key', proxy?, token?, key?, until?, cap } — enregistré dans le programme (code Firestore), jamais dans l'URL si on a un compte.
+// ---------- Partage de l'accès IA (désactivé par défaut, relais sécurisé uniquement) ----------
+// rx.ai = { mode: 'proxy', proxy, token?, until?, cap } — enregistré dans le programme (code Firestore), jamais de clé brute dans l'éditeur.
 // Les derniers réglages sont mémorisés sur l'appareil du clinicien (settings().clinAI) pour ne pas les ressaisir.
 function rxSectionAI(f: RxForm): { html: string; read: (root: ParentNode) => void } {
   const a = f.ai;
+  const legacyKey = a?.mode === 'key';
   const html = `<h2>${t('aiShTitle')}</h2><div class="list"><div class="toggle"><span><b>${t('aiShTitle')}</b><br><small class="muted">${t('aiShD')}</small></span><button class="switch ${a ? 'on' : ''}" id="ai-on" role="switch" aria-checked="${!!a}"></button></div></div>
     ${
       a
-        ? `<div id="ai-box" style="margin-top:10px"><div class="seg">${['proxy', 'key'].map((m) => `<button data-aim="${m}" class="${a.mode === m ? 'on' : ''}">${t(m === 'proxy' ? 'aiShProxy' : 'aiShKey')}</button>`).join('')}</div>
+        ? `<div id="ai-box" style="margin-top:10px">
       ${
-        a.mode === 'proxy'
-          ? `<label class="field" style="margin-top:10px"><span>${t('aiShProxyUrl')}</span><input class="input" id="ai-url" type="url" value="${esc(a.proxy || '')}" placeholder="https://…pages.dev/api/coach" autocomplete="off"></label>
-        <label class="field"><span>${t('aiShToken')}</span><input class="input" id="ai-token" type="text" value="${esc(a.token || '')}" autocomplete="off" autocapitalize="off"></label>
-        <p class="note">${t('aiShProxyD')}</p>`
-          : `<label class="field" style="margin-top:10px"><span>${t('aiShKeyLbl')}</span><input class="input" id="ai-key" type="password" value="${esc(a.key || '')}" placeholder="AIza…" autocomplete="off"></label>
-        <div class="banner neg">${icon('shield', 20)}<div>${t('aiShKeyWarn')}</div></div>`
+        legacyKey
+          ? `<div class="banner neg" data-v2-new style="margin-bottom:10px">${icon('shield', 20)}<div><div>${esc(tr(AI_LEGACY_KEY_BANNER))}</div><button type="button" class="btn sm ghost" id="ai-to-proxy" style="margin-top:8px;min-height:44px">${esc(tr(AI_LEGACY_SWITCH))}</button></div></div>`
+          : ''
       }
+      <label class="field" style="margin-top:10px"><span>${t('aiShProxyUrl')}</span><input class="input" id="ai-url" type="url" value="${esc(a.proxy || '')}" placeholder="https://…pages.dev/api/coach" autocomplete="off"></label>
+      <label class="field"><span>${t('aiShToken')}</span><input class="input" id="ai-token" type="text" value="${esc(a.token || '')}" autocomplete="off" autocapitalize="off"></label>
+      <p class="note">${t('aiShProxyD')}</p>
       <label class="field" style="margin-top:10px"><span>${t('aiShUntil')}</span><input class="input" type="date" id="ai-until" value="${esc(a.until || '')}"></label>
       <label class="field"><span>${t('aiShCap')}</span><input class="input tnum" type="number" min="1" max="1000" id="ai-cap" value="${a.cap || 40}"></label></div>`
         : ''
@@ -117,14 +155,25 @@ function rxSectionAI(f: RxForm): { html: string; read: (root: ParentNode) => voi
     const g = (id: string): HTMLInputElement | null => root.querySelector<HTMLInputElement>(id);
     const url = g('#ai-url');
     const token = g('#ai-token');
-    const key = g('#ai-key');
     const until = g('#ai-until');
     const cap = g('#ai-cap');
-    if (url) ai.proxy = url.value.trim();
-    if (token) ai.token = token.value.trim();
-    if (key) ai.key = key.value.trim();
-    if (until) ai.until = until.value;
-    if (cap) ai.cap = Math.max(1, Math.min(1000, Math.round(+cap.value) || 40));
+    const nextProxy = url ? url.value.trim() : ai.proxy || '';
+    const nextToken = token ? token.value.trim() : ai.token || '';
+    const nextUntil = until ? until.value : ai.until || '';
+    const nextCap = cap ? Math.max(1, Math.min(1000, Math.round(+cap.value) || 40)) : ai.cap || 40;
+    const modified =
+      nextProxy !== (ai.proxy || '') ||
+      nextToken !== (ai.token || '') ||
+      nextUntil !== (ai.until || '') ||
+      nextCap !== (ai.cap || 40);
+    if (ai.mode === 'key' && modified) {
+      ai.mode = 'proxy';
+      Reflect.deleteProperty(ai, 'key');
+    }
+    if (url) ai.proxy = nextProxy;
+    if (token) ai.token = nextToken;
+    if (until) ai.until = nextUntil;
+    if (cap) ai.cap = nextCap;
   };
   return { html, read };
 }
@@ -140,6 +189,14 @@ interface Patient extends WatchedPatient {
   uid?: string;
   name?: string;
   updated: number;
+  updatedAt?: number | null;
+  lastSession?: number | null;
+  startDate?: number | null;
+  created?: number | null;
+  flareUntil?: number | null;
+  painPrev?: number | null;
+  painPrev7?: number | null;
+  last?: { date?: number | null; pain?: number | null }[];
   week: number;
   phase: number;
   quality7?: number | null;
@@ -157,6 +214,23 @@ interface RxListItem extends StoredRx {
 const rxArg = (rx: StoredRx): Parameters<typeof store.deleteRx>[0] =>
   rx as unknown as Parameters<typeof store.deleteRx>[0];
 const ptKey = (p: Patient): string => String(p.uid || p.updated);
+
+function alertChipsHtml(p: Patient, alerts: readonly PatientAlert[]): string {
+  return alerts
+    .map((a) => {
+      if (a.kind === 'flare') {
+        if (p.flare) return '';
+        return ` <span class="chip sm neg" data-v2-new>${esc(tr(ALERT_FLARE))}</span>`;
+      }
+      if (a.kind === 'pain') {
+        const lbl = a.reason === 'rising' ? ALERT_PAIN_UP : ALERT_PAIN_HIGH;
+        return ` <span class="chip sm neg" data-v2-new>${esc(tr(lbl))}</span>`;
+      }
+      const txt = tr(ALERT_INACTIVE).replace('{n}', String(a.daysInactive ?? 7));
+      return ` <span class="chip sm warn" data-v2-new>${esc(txt)}</span>`;
+    })
+    .join('');
+}
 
 export async function viewClinic(): Promise<void> {
   const prof = profile() as Profile;
@@ -177,12 +251,29 @@ export async function viewClinic(): Promise<void> {
     return;
   }
   // Bandeau de synthèse : programmes, patients suivis, patients à surveiller (poussée, douleur au-dessus du seuil, assiduité < 50 %)
+  const now = Date.now();
   const allPts = list.flatMap((rx) => rx.patients || []);
   const watch = watchCount(list);
   const strip = `<div class="statstrip"><div><b>${list.length}</b><span>${ds('dsRx')}</span></div><div><b>${allPts.length}</b><span>${ds('dsFollow')}</span></div><div class="${watch ? 'watch' : ''}"><b>${watch}</b><span>${ds('dsWatch')}</span></div></div>`;
-  const card = (rx: RxListItem): string => {
-    const pts = rx.patients || [];
+  const summary = summarizeAlerts(
+    list.flatMap((rx) =>
+      (rx.patients || []).map((patient) => ({ patient, painMax: pathologyOf(rx.pathology)?.painMax ?? null })),
+    ),
+    now,
+  );
+  const rxPriority = (rx: RxListItem): number => {
+    const painMax = pathologyOf(rx.pathology)?.painMax ?? null;
+    return Math.max(0, ...(rx.patients || []).map((p) => alertPriority(evaluatePatientAlerts(p, { painMax, now }))));
+  };
+  const sortRx = (items: readonly RxListItem[]): RxListItem[] =>
+    items
+      .map((rx, index) => ({ rx, index, priority: rxPriority(rx) }))
+      .sort((a, b) => b.priority - a.priority || a.index - b.index)
+      .map((x) => x.rx);
+
+  const card = (rx: RxListItem, pts: readonly Patient[]): string => {
     const painMax = pathologyOf(rx.pathology)?.painMax ?? 4;
+    const alertPainMax = pathologyOf(rx.pathology)?.painMax ?? null;
     const cols = `<div class="pt-cols"><span>${t('patient')}</span><span>${t('sessions7')}</span><span>${t('avgPain')}</span><span>${t('quality')}</span></div>`;
     return `<article class="card rx-card"><header class="rx-head"><div class="grow"><h3>${esc(tr(pathologyOf(rx.pathology)?.name))}</h3>
         <div class="rx-meta">${rx.code ? `<b class="tnum">${store.fmtCode(rx.code)}</b> · ` : ''}${t('phase')} ${rx.phase}${rx.auto ? '' : ' · ' + t('locked')} · ${tp('nEx', (rx.ids || []).length)}${rx.lang && rx.lang !== 'fr' ? ' · ' + esc(langInfo(rx.lang)?.name) : ''}${rx.label ? '<br>' + esc(rx.label) : ''}</div></div>
@@ -192,7 +283,8 @@ export async function viewClinic(): Promise<void> {
           ? `<div class="pt-table">${cols}${pts
               .map((p) => {
                 const adh = p.planned ? Math.round((p.sessions7 / p.planned) * 100) : 0;
-                return `<div class="pt" data-pt="${esc(p.uid || p.updated)}"><div class="pt-row"><div class="who"><b>${esc(p.name || t('patient'))}${p.flare ? ` <span class="chip sm neg">${t('flareShort')}</span>` : ''}</b><small>${t('week')} ${p.week} · ${t('phase')} ${p.phase} · ${t('updated')} ${fmtDate(p.updated)}</small></div>
+                const alerts = evaluatePatientAlerts(p, { painMax: alertPainMax, now });
+                return `<div class="pt" data-pt="${esc(p.uid || p.updated)}"><div class="pt-row"><div class="who"><b>${esc(p.name || t('patient'))}${p.flare ? ` <span class="chip sm neg">${t('flareShort')}</span>` : ''}${alertChipsHtml(p, alerts)}</b><small>${t('week')} ${p.week} · ${t('phase')} ${p.phase} · ${t('updated')} ${fmtDate(p.updated)}</small></div>
             <span class="v ${adh >= 80 ? 'pos' : adh < 50 ? 'neg' : ''}">${p.sessions7}/${p.planned}</span><span class="v ${!isNil(p.pain7) && p.pain7 > painMax ? 'neg' : ''}">${p.pain7 ?? '–'}</span><span class="v">${!isNil(p.quality7) ? p.quality7 + '%' : '–'}</span></div>
           <div class="pt-x">${p.protocol ? `<div class="toggle"><span class="small"><b>${esc(t('ig_protoWeek', { n: p.protocol.week, a: p.protocol.phase, b: p.protocol.phases }))}</b>${p.protocol.preop ? '' : p.protocol.blocked ? ` · <span class="neg">${t('pr_blocked')}</span>` : ''}</span></div>` : ''}
           ${exProgress(p, rx)}
@@ -218,92 +310,130 @@ export async function viewClinic(): Promise<void> {
       <div class="rx-actions"><button class="btn sm ghost grow" data-share="${rxRef(rx)}">${icon('share', 16)} ${t('sendCode')}</button><button class="btn sm ghost grow" data-test="${rxRef(rx)}">${icon('play', 14)} ${t('testRx')}</button><button class="btn sm grow" data-go="#/clinic/rx/${rxRef(rx)}">${t('adjust')}</button></div>
       <div class="rx-actions rx-manage"><button class="btn sm ghost grow" data-dup="${rxRef(rx)}">${t('rxDup')}</button><button class="btn sm ghost grow" data-arc="${rxRef(rx)}">${t(rx.archived ? 'rxUnarchive' : 'rxArchive')}</button><button class="btn sm ghost danger grow" data-rmrx="${rxRef(rx)}">${t('delete')}</button></div></article>`;
   };
-  const act = list.filter((x) => !x.archived);
-  const arch = list.filter((x) => x.archived);
-  box.innerHTML =
-    strip +
-    act.map(card).join('') +
-    (arch.length
-      ? `<details class="rx-archived" style="margin-top:14px"><summary class="small">${t('rxShowArchived')} (${arch.length})</summary>${arch.map(card).join('')}</details>`
-      : '');
-  // Bouton PDF du rapport (report.js) sur chaque fiche patient
-  void loadReport().then((R) => {
-    if (!R?.clinicPdfButton) return;
-    list.forEach((rx) =>
-      (rx.patients || []).forEach((p) => {
-        const slot = box.querySelector<HTMLElement>(`[data-pdf="${CSS.escape(ptKey(p))}"]`);
-        if (!slot) return;
-        slot.innerHTML = R.clinicPdfButton(p);
-        const protocol = rx['protocol'] as { surgeryDate?: string } | null | undefined;
-        R.bindClinicPdf?.(slot, p as unknown as Parameters<NonNullable<typeof R.bindClinicPdf>>[1], {
-          pathology: rx.pathology,
-          surgeryDate: protocol?.surgeryDate,
-        });
-      }),
-    );
-  });
-  const find = (ref: string): RxListItem => list.find((x) => rxRef(x) === ref) as RxListItem;
-  const each = (sel: string, fn: (b: HTMLElement) => void | Promise<void>): void =>
-    box.querySelectorAll<HTMLElement>(sel).forEach((b) => {
-      b.onclick = () => fn(b);
+
+  const renderList = (): void => {
+    const filterBar = allPts.length
+      ? `<div class="pills" data-v2-new role="group" aria-label="${esc(tr(CLINIC_FILTER_LABEL))}" style="margin:10px 0 6px">${CLINIC_FILTERS.map(
+          (fl) => {
+            const count = fl.id === 'all' ? summary.total : summary[fl.id];
+            const active = clinicFilter === fl.id;
+            return `<button type="button" class="pill ${active ? 'on' : ''}" data-cfilt="${fl.id}" aria-pressed="${active}" style="min-height:44px">${esc(tr(fl.label))} (${count})</button>`;
+          },
+        ).join('')}</div>`
+      : '';
+
+    const visiblePatients = (rx: RxListItem): Patient[] => {
+      const painMax = pathologyOf(rx.pathology)?.painMax ?? null;
+      const filtered = filterPatientsByAlert(rx.patients || [], clinicFilter, { painMax, now });
+      return sortPatientsByAlerts(filtered, { painMax, now });
+    };
+
+    const prepare = (items: readonly RxListItem[]): { rx: RxListItem; pts: Patient[] }[] =>
+      sortRx(items)
+        .map((rx) => ({ rx, pts: visiblePatients(rx) }))
+        .filter((x) => clinicFilter === 'all' || x.pts.length > 0);
+
+    const act = prepare(list.filter((x) => !x.archived));
+    const arch = prepare(list.filter((x) => x.archived));
+    const emptyFilter =
+      clinicFilter !== 'all' && !act.length && !arch.length
+        ? `<div class="card small muted" data-v2-new>${esc(tr(ALERT_EMPTY))}</div>`
+        : '';
+
+    box.innerHTML =
+      strip +
+      filterBar +
+      emptyFilter +
+      act.map(({ rx, pts }) => card(rx, pts)).join('') +
+      (arch.length
+        ? `<details class="rx-archived" style="margin-top:14px"><summary class="small">${t('rxShowArchived')} (${arch.length})</summary>${arch.map(({ rx, pts }) => card(rx, pts)).join('')}</details>`
+        : '');
+
+    // Bouton PDF du rapport (report.js) sur chaque fiche patient
+    void loadReport().then((R) => {
+      if (!R?.clinicPdfButton) return;
+      list.forEach((rx) =>
+        (rx.patients || []).forEach((p) => {
+          const slot = box.querySelector<HTMLElement>(`[data-pdf="${CSS.escape(ptKey(p))}"]`);
+          if (!slot) return;
+          slot.innerHTML = R.clinicPdfButton(p);
+          const protocol = rx['protocol'] as { surgeryDate?: string } | null | undefined;
+          R.bindClinicPdf?.(slot, p as unknown as Parameters<NonNullable<typeof R.bindClinicPdf>>[1], {
+            pathology: rx.pathology,
+            surgeryDate: protocol?.surgeryDate,
+          });
+        }),
+      );
     });
-  each('[data-share]', (b) => {
-    const rx = find(dsv(b, 'share'));
-    void shareSheet(rx.code ?? null, linkOf(rx), null, { keyInLink: !rx.code && rx.ai?.mode === 'key' });
-  });
-  each('[data-test]', (b) => {
-    void startTrial(find(dsv(b, 'test')) as unknown as Parameters<typeof startTrial>[0]);
-  });
-  // Dupliquer / archiver / supprimer un programme
-  each('[data-dup]', async (b) => {
-    try {
-      await store.duplicateRx(rxArg(find(dsv(b, 'dup'))), ' ·2');
-      toast(t('rxDupDone'));
-      void viewClinic();
-    } catch (e) {
-      console.warn(e);
-      toast(t('rxSaveErr'), 4000);
-    }
-  });
-  each('[data-arc]', async (b) => {
-    const rx = find(dsv(b, 'arc'));
-    try {
-      await store.setRxArchived(rxArg(rx), !rx.archived);
-      toast(t('saved'));
-      void viewClinic();
-    } catch (e) {
-      console.warn(e);
-      toast(t('rxSaveErr'), 4000);
-    }
-  });
-  each('[data-rmrx]', async (b) => {
-    const rx = find(dsv(b, 'rmrx'));
-    if (!(await confirmSheet({ title: t('rxDelAsk'), text: t('rxDelAskD'), ok: t('delete'), danger: true }))) return;
-    try {
-      await store.deleteRx(rxArg(rx));
-      toast(t('rxDeleted'));
-      void viewClinic();
-    } catch (e) {
-      console.warn(e);
-      toast(t('rxSaveErr'), 4000);
-    }
-  });
-  // Export CSV du résumé d'un patient
-  each('[data-csv]', async (b) => {
-    const p = list.flatMap((rx) => rx.patients || []).find((x) => ptKey(x) === dsv(b, 'csv'));
-    if (!p) return;
-    const csv = patientCsv(p as unknown as Parameters<typeof patientCsv>[0], {
-      nameOf: (id: string) => tr(EXERCISES[id]?.name) || id,
+    const find = (ref: string): RxListItem => list.find((x) => rxRef(x) === ref) as RxListItem;
+    const each = (sel: string, fn: (b: HTMLElement) => void | Promise<void>): void =>
+      box.querySelectorAll<HTMLElement>(sel).forEach((b) => {
+        b.onclick = () => fn(b);
+      });
+    each('[data-cfilt]', (b) => {
+      clinicFilter = dsv(b, 'cfilt') as PatientAlertFilter;
+      renderList();
+      box.querySelector<HTMLElement>(`[data-cfilt="${clinicFilter}"]`)?.focus();
     });
-    const nm = patientFileBase(p.name);
-    try {
-      await saveFile(csv, `mobilis-${nm}-${P.todayKey()}.csv`, 'text/csv', { title: 'Mobilis CSV' });
-      toast(t('fileReady'));
-    } catch (e) {
-      console.warn(e);
-      toast(t('fileErr'), 4000);
-    }
-  });
+    each('[data-share]', (b) => {
+      const rx = find(dsv(b, 'share'));
+      void shareSheet(rx.code ?? null, linkOf(rx), null, { keyInLink: !rx.code && rx.ai?.mode === 'key' });
+    });
+    each('[data-test]', (b) => {
+      void startTrial(find(dsv(b, 'test')) as unknown as Parameters<typeof startTrial>[0]);
+    });
+    // Dupliquer / archiver / supprimer un programme
+    each('[data-dup]', async (b) => {
+      try {
+        await store.duplicateRx(rxArg(find(dsv(b, 'dup'))), ' ·2');
+        toast(t('rxDupDone'));
+        void viewClinic();
+      } catch (e) {
+        console.warn(e);
+        toast(t('rxSaveErr'), 4000);
+      }
+    });
+    each('[data-arc]', async (b) => {
+      const rx = find(dsv(b, 'arc'));
+      try {
+        await store.setRxArchived(rxArg(rx), !rx.archived);
+        toast(t('saved'));
+        void viewClinic();
+      } catch (e) {
+        console.warn(e);
+        toast(t('rxSaveErr'), 4000);
+      }
+    });
+    each('[data-rmrx]', async (b) => {
+      const rx = find(dsv(b, 'rmrx'));
+      if (!(await confirmSheet({ title: t('rxDelAsk'), text: t('rxDelAskD'), ok: t('delete'), danger: true }))) return;
+      try {
+        await store.deleteRx(rxArg(rx));
+        toast(t('rxDeleted'));
+        void viewClinic();
+      } catch (e) {
+        console.warn(e);
+        toast(t('rxSaveErr'), 4000);
+      }
+    });
+    // Export CSV du résumé d'un patient
+    each('[data-csv]', async (b) => {
+      const p = list.flatMap((rx) => rx.patients || []).find((x) => ptKey(x) === dsv(b, 'csv'));
+      if (!p) return;
+      const csv = patientCsv(p as unknown as Parameters<typeof patientCsv>[0], {
+        nameOf: (id: string) => tr(EXERCISES[id]?.name) || id,
+      });
+      const nm = patientFileBase(p.name);
+      try {
+        await saveFile(csv, `mobilis-${nm}-${P.todayKey()}.csv`, 'text/csv', { title: 'Mobilis CSV' });
+        toast(t('fileReady'));
+      } catch (e) {
+        console.warn(e);
+        toast(t('fileErr'), 4000);
+      }
+    });
+  };
+  renderList();
 }
 
 // Progression par exercice (niveau, dernière difficulté et douleur, tendance), compacte et repliée
@@ -642,24 +772,19 @@ export async function viewRxEditor(code?: string | null): Promise<void> {
   if (aiOn)
     aiOn.onclick = () =>
       scroll(() => {
-        form.ai = form.ai
-          ? null
-          : {
-              ...((store.settings().clinAI as RxAi | undefined) || {
-                mode: 'proxy',
-                proxy: '',
-                token: '',
-                key: '',
-                until: '',
-                cap: 40,
-              }),
-            };
+        form.ai = form.ai ? null : defaultProxyAi(store.settings().clinAI as Partial<RxAi> | undefined);
       });
-  qa('[data-aim]', (b) =>
-    scroll(() => {
-      if (form.ai) form.ai.mode = dsv(b, 'aim');
-    }),
-  );
+  const aiToProxy = $app().querySelector<HTMLElement>('#ai-to-proxy');
+  if (aiToProxy)
+    aiToProxy.onclick = () =>
+      scroll(() => {
+        const saved = store.settings().clinAI as Partial<RxAi> | undefined;
+        form.ai = defaultProxyAi({
+          ...(saved || {}),
+          ...(form.ai?.until ? { until: form.ai.until } : {}),
+          ...(form.ai?.cap ? { cap: form.ai.cap } : {}),
+        });
+      });
   const au = q('#auto');
   if (au)
     au.onclick = () =>

@@ -12,6 +12,7 @@ import {
   curveExtremes,
   fmtNum,
   fmtSigned,
+  localizeSideTags,
   statusClass,
   viewQuality,
   type CriterionView,
@@ -31,6 +32,7 @@ import {
 import {
   confidenceChip,
   estimateTag,
+  langId,
   loc,
   metricLabel,
   refsHtml,
@@ -312,11 +314,11 @@ export function overlaySection(charts: readonly OverlayChart[], labelA: string, 
 }
 
 // ---------------------------------------------------------------------------------------------------- Défauts
-/** Texte traduit d'un critère (`crit_<id>`), sinon le texte français du moteur. */
+/** Texte traduit d'un critère (`crit_<id>`), sinon le texte français du moteur (côtés localisés). */
 export function critText(c: Pick<CriterionView, 'id' | 'text'>): string {
   const k = `crit_${c.id}`;
   const v = t(k);
-  return v === k ? c.text : v;
+  return localizeSideTags(v === k ? c.text : v, langId());
 }
 
 const DDX_STATUS_CLS: Readonly<Record<string, string>> = {

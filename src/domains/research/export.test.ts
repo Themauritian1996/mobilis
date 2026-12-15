@@ -71,6 +71,16 @@ describe('CSV long', () => {
     expect(csv).toContain('2026-01-01T09:00:00.000Z');
     expect(csv).toContain(',6.1235,');
   });
+
+  it('audit #26 : dédoublonne les lignes identiques (avec et sans condition pour la même évaluation)', () => {
+    const base = data.observations[0]!;
+    const dupWithCond = { ...base, condition: 'pieds nus' };
+    const dupExact = { ...base };
+    const csv = toCsvLong([base, dupWithCond, dupExact], { anonymize: true, bom: false });
+    const lines = csv.trim().split('\r\n');
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain(',pieds nus,pain,');
+  });
 });
 
 describe('JSON complet', () => {

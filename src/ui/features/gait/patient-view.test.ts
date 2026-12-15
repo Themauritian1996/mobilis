@@ -72,4 +72,24 @@ describe('vue patient des résultats de marche', () => {
     expect(exported).not.toMatch(/prothésiste|emboîture/i);
     expect(exported).not.toMatch(/"prosthetic":/);
   });
+
+  it('vue patient rassurante (#27) : causes et diagnostics différentiels retirés côté patient, conservés côté clinicien', () => {
+    const a = doc('foot_drop', false);
+    const r = readStoredResult(a)!;
+    const fd = r.findings.find((f) => f.id === 'foot_drop_steppage' && f.status === 'probable')!;
+    expect(fd.causes.length).toBeGreaterThan(0);
+    // Côté clinicien : les causes et diagnostics différentiels de la littérature sont conservés.
+    expect(fd.causes.join(' ') + ' ' + fd.differentialNotes.join(' ')).toMatch(
+      /AVC|SLA|neuropathie|sciatique|péronier/i,
+    );
+
+    const safe = patientSafeResult(r);
+    for (const f of safe.findings) {
+      expect(f.causes).toEqual([]);
+      expect(f.differentialNotes).toEqual([]);
+      expect(f.differentials).toEqual([]);
+    }
+    const exported = JSON.stringify(patientSafeDoc(a, r));
+    expect(exported).not.toMatch(/\bSLA\b|\bAVC\b|sclérose latérale/i);
+  });
 });

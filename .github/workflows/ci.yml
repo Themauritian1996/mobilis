@@ -1,0 +1,33 @@
+name: CI Quality & Build Check
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ "feat/**", "fix/**", "chore/**" ]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then npm ci
+          elif [ -f package.json ]; then npm install
+          fi
+      - name: Verify
+        run: |
+          code=0
+          bash scripts/verify.sh || code=$?
+          if [ "$code" -eq 2 ] && [ ! -f package.json ]; then
+            echo "::warning::Aucune verification disponible : rien n'a ete teste."
+            exit 0
+          fi
+          exit "$code"

@@ -1,0 +1,26 @@
+{
+  "project": "mobilis",
+  "routingPolicy": {
+    "parallelRotation": true,
+    "low": {
+      "primary": "agy",
+      "model": "gemini-4-hydrogen-medium",
+      "fallback": "claude",
+      "fallbackModel": "haiku"
+    },
+    "medium": {
+      "primary": "agy",
+      "model": "gemini-4-neon-medium",
+      "fallback": "claude",
+      "fallbackModel": "sonnet"
+    },
+    "high": {
+      "primary": "agy",
+      "model": "gemini-4-neon-high",
+      "fallback": "claude",
+      "fallbackModel": "opus"
+    }
+  },
+  "contracts": {},
+  "tasks": []
+}
