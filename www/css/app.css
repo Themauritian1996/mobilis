@@ -739,6 +739,7 @@ button.chip, a.chip, .chip[role="button"] { min-height: 44px; padding-block: 8px
 .hist-row { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 12px 14px; border-top: 1px solid var(--line); }
 .hist-row:first-child { border-top: 0; }
 .hist-act { display: flex; gap: 6px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 599px) { .hist-row { flex-wrap: wrap; } .hist-row > .grow { flex: 1 1 100%; } .hist-act { flex: 1 1 100%; justify-content: flex-start; } }
 .btn.danger.ghost, .btn.ghost.danger { color: var(--neg); border-color: color-mix(in srgb, var(--neg) 45%, var(--line)); background: transparent; }
 .rx-manage { margin-top: 8px; }
 input[type="range"] { width: 100%; min-height: 44px; }

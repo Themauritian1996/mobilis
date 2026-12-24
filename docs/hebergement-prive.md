@@ -13,6 +13,7 @@
 2. **Connexion Google** : console Firebase → projet `mobilis-6828b` → Authentication → Paramètres → Domaines autorisés → Ajouter `mobilis-96a.pages.dev`. Si la clé API web est restreinte par site dans Google Cloud, y ajouter `https://mobilis-96a.pages.dev/*`.
 3. **Clé de signature de l'APK (une seule fois)** : dans Git Bash, à la racine du dépôt, `bash scripts/cle-android.sh`. Conserver le dossier créé dans un endroit sûr.
    Jusqu'à la version 2.0.3, chaque APK était signé avec une clé temporaire différente : Android refuse alors la mise à jour. Pour passer à 2.1, il faut donc **une dernière fois** : Profil → sauvegarder (si l'app est utilisée sans compte), désinstaller, installer la nouvelle version, restaurer. Les suivantes s'installeront par-dessus.
+   **Attention :** la sauvegarde des versions 2.0.x ne contient pas les dossiers cliniques (marche, plans, études). Un clinicien qui utilise l'APK **sans compte** les perdrait en désinstallant : se connecter à un compte ou exporter ces dossiers avant.
 4. **Téléchargement de l'APK** : GitHub → Settings → Developer settings → Fine-grained tokens → dépôt `mobilis` seulement, permission **Contents : Read-only**. Le coller dans Cloudflare → projet mobilis → Settings → Variables and secrets → type Secret, nom `GITHUB_APK_TOKEN`, puis redéployer. Le jeton expire : noter la date et le renouveler.
 5. Publier l'étiquette `v2.1.0` (crée la Release et l'APK), puis vérifier le lien de l'APK.
 6. Rendre le dépôt privé. GitHub Pages et les anciens liens de Release cessent de fonctionner.
