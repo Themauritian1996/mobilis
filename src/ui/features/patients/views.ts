@@ -277,7 +277,7 @@ function itemHtml(it: TimelineItem, patientId: string, selectable: boolean): str
         <button class="btn sm ghost" data-go="#/suivi/${esc(encodeURIComponent(patientId))}">${esc(tp('actFollow'))}</button></article>`;
     case 'plan':
       return `<article class="card pt-item" data-kind="plan"><span class="eyebrow">${esc(fmtDate(it.at))}</span><h3>${esc(tp('plan', { n: it.doc.revision }))}</h3>
-        <div class="small muted">${esc(tp(`plan_${it.doc.status}`))} · ${it.doc.actions.length} · ${it.doc.goals.length}</div>
+        <div class="small muted">${esc(tp(`plan_${it.doc.status}`))} · ${esc(tp('planActions', { n: it.doc.actions.length }))} · ${esc(tp('planGoals', { n: it.doc.goals.length }))}</div>
         <button class="btn sm ghost" data-go="#/plan/${esc(encodeURIComponent(patientId))}">${esc(tp('open'))}</button></article>`;
     case 'followup': {
       const done = Object.values(it.doc.done).filter((x) => x.length).length;
