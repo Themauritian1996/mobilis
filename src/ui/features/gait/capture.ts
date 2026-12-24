@@ -28,6 +28,7 @@ import {
   orderViews,
   patientInput,
   recommendedViews,
+  rememberedCycles,
   validateForm,
   parseCaptureArgs,
   fromCoreView,
@@ -39,7 +40,15 @@ import {
   type CaptureSettings,
   type FormErrors,
 } from './model.ts';
-import { currentUid, loadAssessment, loadPatient, newId, nowIso, saveAssessment } from './store.ts';
+import {
+  currentUid,
+  listGaitAssessments,
+  loadAssessment,
+  loadPatient,
+  newId,
+  nowIso,
+  saveAssessment,
+} from './store.ts';
 import { banner, ensureCss, errorCard, spinner, t } from './ui.ts';
 
 type Step = 'form' | 'views' | 'patient';
@@ -64,9 +73,14 @@ export async function renderCapture(ctx: FeatureRouteContext): Promise<void> {
   let patient: Patient | null = null;
   let baseline: Assessment | null = null;
   let measures: MeasureDefinition[] = [];
+  let cycles: string | null = null;
   try {
     patient = patientId ? await loadPatient(patientId) : null;
     baseline = baselineId ? await loadAssessment(baselineId) : null;
+    if (patient && !patientMode)
+      cycles = await listGaitAssessments(patientId)
+        .then(rememberedCycles)
+        .catch(() => null);
     if (patient) measures = await getActiveMeasures(getRecordsDb(), patientId as PatientId).catch(() => []);
   } catch (e) {
     console.error(e);
@@ -82,6 +96,7 @@ export async function renderCapture(ctx: FeatureRouteContext): Promise<void> {
   }
   const redo = !!baseline;
   const base = defaultsFromPatient(patient);
+  if (cycles) base.targetCycles = cycles;
   const F: CaptureFormState = baseline ? formFromAssessment(baseline, base) : base;
   let step: Step = patientMode ? 'patient' : 'form';
   let patientSide: 'L' | 'R' = F.affectedSide === 'R' ? 'R' : 'L';

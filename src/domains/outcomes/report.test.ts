@@ -57,6 +57,17 @@ describe('données du rapport', () => {
     expect(d.period.days).toBe(28);
   });
 
+  it('adhérence : chaque jour compté une fois aux changements d’heure', () => {
+    process.env['TZ'] = 'America/Toronto';
+    const days = [0, 1, 2, 3, 4, 5, 6];
+    const run = (from: Date, to: Date) =>
+      buildReportData({ days }, [], [], { from: from.getTime(), to: to.getTime(), now: to.getTime() }).adherence
+        .planned;
+    // Aujourd'hui (non fait) n'est pas compté. Printemps : 8 mars 2026 ; automne : 1er novembre 2026.
+    expect(run(new Date(2026, 2, 6, 23, 30), new Date(2026, 2, 11, 23, 45))).toBe(5);
+    expect(run(new Date(2026, 9, 30, 0, 10), new Date(2026, 10, 4, 12))).toBe(5);
+  });
+
   it('formulaire du patient : bornes, texte rogné, exercices inconnus écartés ; nom omis sur demande', () => {
     const d = buildReportData({ name: ' Camille ' }, [], [], {
       now: NOW,
@@ -115,6 +126,23 @@ describe('résumé partagé', () => {
     expect(d).toMatchObject({ source: 'summary', sessionsCount: 0, adherence: { planned: null, done: 0, pct: null } });
     expect(d.period).toEqual({ from: NOW - 7 * DAY, to: NOW, days: 7 });
     expect(d.badges).toEqual({ total: 0, inPeriod: 0 });
+  });
+
+  it('DMCI non atteinte : « Non » dans le PDF du clinicien, pas « – » comme un questionnaire sans DMCI', () => {
+    const row = { name: 'x', n: 2, baseline: 6, last: 6, delta: 0, mcidReached: false };
+    const d = dataFromSummary(
+      {
+        prom: [
+          { id: 'nprs', ...row },
+          { id: 'c_1', ...row },
+        ],
+      },
+      { now: NOW },
+    );
+    expect(d.prom.map((p) => [!!p.mcid, p.mcidReached])).toEqual([
+      [true, false],
+      [false, false],
+    ]);
   });
 
   it('adhérence plafonnée à 100 %, badges (liste ou nombre), douleur des séances', () => {

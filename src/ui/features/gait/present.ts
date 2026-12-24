@@ -707,6 +707,11 @@ const RANK_FIND: Readonly<Record<string, number>> = {
   absent: 5,
 };
 
+/** Statuts qui ne permettent aucune conclusion : passer de « présent » à « non mesuré » n'est pas une amélioration. */
+const INCONCLUSIVE: ReadonlySet<string> = new Set(['uncertain', 'insufficient_data', 'observe']);
+const directionOf = (a: string, b: string, ra: number, rb: number): StatusChange['direction'] =>
+  INCONCLUSIVE.has(a) || INCONCLUSIVE.has(b) ? 'other' : rb > ra ? 'better' : rb < ra ? 'worse' : 'other';
+
 /** Changements de statut des déterminants (seulement ceux qui changent). */
 export function determinantChanges(cmp: GaitComparison): StatusChange[] {
   return cmp.determinants
@@ -714,7 +719,7 @@ export function determinantChanges(cmp: GaitComparison): StatusChange[] {
     .map((d) => {
       const ra = RANK_DET[d.a] ?? 1;
       const rb = RANK_DET[d.b] ?? 1;
-      return { id: d.id, a: d.a, b: d.b, direction: rb > ra ? 'better' : rb < ra ? 'worse' : 'other' };
+      return { id: d.id, a: d.a, b: d.b, direction: directionOf(d.a, d.b, ra, rb) };
     });
 }
 
@@ -723,7 +728,7 @@ export function findingChanges(cmp: GaitComparison): StatusChange[] {
   return cmp.findings.map((f) => {
     const ra = RANK_FIND[f.a] ?? 4;
     const rb = RANK_FIND[f.b] ?? 4;
-    return { id: f.id, side: f.side, a: f.a, b: f.b, direction: rb > ra ? 'better' : rb < ra ? 'worse' : 'other' };
+    return { id: f.id, side: f.side, a: f.a, b: f.b, direction: directionOf(f.a, f.b, ra, rb) };
   });
 }
 

@@ -170,7 +170,12 @@ export function extractValue(m: MeasureDefinition, a: Assessment): ExtractedValu
           (m.kind !== 'rom' || (toGaitSide(x.side) ?? undefined) === want),
       );
       return hit
-        ? { value: hit.value, unit: hit.unit || measureUnit(m), confidence: hit.confidence, estimate: false }
+        ? {
+            value: hit.value,
+            unit: m.kind === 'rom' ? measureUnit(m) : hit.unit || measureUnit(m),
+            confidence: hit.confidence,
+            estimate: false,
+          }
         : null;
     }
   }

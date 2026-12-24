@@ -31,6 +31,16 @@ describe('douleur : nouvel et ancien encodage', () => {
   });
 });
 
+describe('amplitude : unité du test', () => {
+  const lumb = { id: 'r', kind: 'rom', label: 'Flexion lombaire', metricId: 'lumb_flex' } as const;
+  it('flexion lombaire en %, même pour une évaluation déjà enregistrée avec « ° » (valeur inchangée)', () => {
+    expect(measureUnit(lumb)).toBe('%');
+    expect(measureUnit({ ...lumb, metricId: 'kn_flex' })).toBe('°');
+    const a = metricAssessment('a', 'p', '2026-01-01T00:00:00Z', [{ metricId: 'lumb_flex', value: 30, unit: '°' }]);
+    expect(extractValue(lumb, a)).toMatchObject({ value: 30, unit: '%' });
+  });
+});
+
 describe("notes d'étude", () => {
   it('Study.notes prime, sinon reprise de la note locale', () => {
     expect(resolveStudyNotes({}, 'locale')).toEqual({ notes: 'locale', migrate: true });

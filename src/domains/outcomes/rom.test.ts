@@ -198,3 +198,16 @@ describe('rom (logique pure)', () => {
     expect(R.segmentAngle(null, 'L', null)).toBeNull();
   });
 });
+
+describe('échéance en jours de calendrier', () => {
+  it('mesure faite à 18 h, chaque semaine : due dès le matin du 7e jour, pas la veille', async () => {
+    const Rep = await import('./report.ts');
+    const plan = { tests: [{ test: 'sh_flex', side: 'L' }], every: 1 };
+    const log = [{ test: 'sh_flex', side: 'L', deg: 0, ts: new Date(2026, 0, 5, 18).getTime() }];
+    expect(R.due(plan, log, 1, new Date(2026, 0, 11, 23).getTime())).toEqual([]);
+    expect(R.due(plan, log, 1, new Date(2026, 0, 12, 8).getTime()).map((d) => d.reason)).toEqual(['recurring']);
+    const p = { joinedAt: 1, reportPlan: { every: 1 }, reportLog: [{ ts: new Date(2026, 0, 5, 18).getTime() }] };
+    expect(Rep.reportDue(p as never, new Date(2026, 0, 11, 23).getTime())).toBe(false);
+    expect(Rep.reportDue(p as never, new Date(2026, 0, 12, 8).getTime())).toBe(true);
+  });
+});

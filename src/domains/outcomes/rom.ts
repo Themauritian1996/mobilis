@@ -19,7 +19,6 @@ import {
 import { trueLengths, type SegmentCalibrator } from '../../vision/out-of-plane.ts';
 
 export { ROM_TESTS as TESTS, TEST_IDS, getTest };
-const DAY = 86400000;
 
 /** Un test du catalogue (champs utilisés ici ; le catalogue en porte d'autres). */
 export interface RomTestInfo {
@@ -495,6 +494,13 @@ export interface RomDue extends RomPlanItem {
   last: number | null;
   dueTs: number;
 }
+/** Début (minuit local) du jour situé n jours de calendrier après ts : dû toute la journée, quelle que soit l'heure. */
+export function dayAfter(ts: number, n: number): number {
+  const d = new Date(ts);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + n);
+  return d.getTime();
+}
 /** Mesures dues : plan { tests, every (semaines ; 0 = départ seulement) }, journal, date de début, maintenant → [{ test, side, reason: 'baseline'|'recurring', last (ts|null), dueTs }]. */
 export function due(
   plan: unknown,
@@ -510,8 +516,8 @@ export function due(
     const lastRow = rows[rows.length - 1];
     const last = lastRow ? lastRow.ts : null;
     if (last === null) out.push({ ...it, reason: 'baseline', last: null, dueTs: startTs || now });
-    else if (every > 0 && now >= last + every * 7 * DAY)
-      out.push({ ...it, reason: 'recurring', last, dueTs: last + every * 7 * DAY });
+    else if (every > 0 && now >= dayAfter(last, every * 7))
+      out.push({ ...it, reason: 'recurring', last, dueTs: dayAfter(last, every * 7) });
   }
   return out;
 }

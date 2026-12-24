@@ -17,6 +17,7 @@ import * as P from '../../domains/rehab/program.ts';
 import type { JournalEntry, PatientData, Profile } from '../../domains/rehab/types.ts';
 import { EXERCISES as RAW_EXERCISES } from '../../../www/js/data/exercises.js';
 import {
+  fullSummary,
   go as stateGo,
   profile as legacyProfile,
   sessions as stateSessions,
@@ -122,6 +123,16 @@ async function makePdf(
   const data = buildReportData(prof, sess, journal, { fields, includeName });
   const blob = await renderPdf(data, pdfLang(getLang()));
   return { data, blob };
+}
+/**
+ * Résumé envoyé au clinicien avec le rapport. `pushProgress` REMPLACE le document partagé : il doit donc contenir tout le
+ * résumé habituel (amplitudes comprises), pas seulement les séances, sinon les amplitudes disparaissent de la fiche.
+ */
+export async function reportShareSummary(
+  p: Profile,
+  sess: Parameters<typeof fullSummary>[1],
+): Promise<Record<string, unknown>> {
+  return { ...(await fullSummary(p as unknown as Parameters<typeof fullSummary>[0], sess)), ...summaryPart(p) };
 }
 async function shareResult(blob: Blob, name: string): Promise<string> {
   const how = await sharePdf(blob, name, { title: t('rp_shareTitle') });
@@ -294,10 +305,7 @@ export function viewPatientReport($app: RootLike): void {
       toast(t('shareNeedsAccount'));
       return;
     }
-    await store.pushProgress(p.rxCode, {
-      ...P.progressSummary(p, stateSessions() as unknown as PatientData['sessions']),
-      ...summaryPart(p),
-    });
+    await store.pushProgress(p.rxCode, await reportShareSummary(p, stateSessions()));
     toast(t('rp_sentOk'));
   }
   draw();

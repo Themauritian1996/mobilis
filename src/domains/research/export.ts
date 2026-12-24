@@ -6,7 +6,7 @@
  */
 import type { Intervention, Patient, Study } from '../../core/types/clinical.ts';
 import { deltasFromBaseline, meanCurves, summarizeStudy, type Observation, type StudyData } from './aggregate.ts';
-import { daysBetween } from './schedule.ts';
+import { daysBetween, localDay } from './schedule.ts';
 
 export const EXPORT_DISCLAIMER =
   'Outil d’évaluation clinique — non homologué Santé Canada. Mesures 2D par caméra (estimations signalées) ; à interpréter par le clinicien.';
@@ -27,7 +27,7 @@ export function csvCell(v: unknown): string {
   return /[",\n\r;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-const dayOnly = (iso: string): string => iso.slice(0, 10);
+const dayOnly = (iso: string): string => localDay(iso);
 
 /** Jour relatif à la première observation T0 du patient (ou à sa première observation). */
 function relativeDays(obs: readonly Observation[]): Map<Observation, number | null> {
@@ -227,5 +227,5 @@ export function exportFileName(studyName: string, ext: 'csv' | 'json' | 'pdf', d
       .replace(/^-+|-+$/g, '')
       .toLowerCase()
       .slice(0, 40) || 'etude';
-  return `mobilis-${base}-${date.slice(0, 10)}.${ext}`;
+  return `mobilis-${base}-${localDay(date)}.${ext}`;
 }
