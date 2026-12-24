@@ -63,6 +63,7 @@ export interface LegacyCloudRepo {
   /** `users/{uid}` + `users/{uid}/sessions` triées par date. */
   readUser(uid: string): Promise<{ user: CloudDoc | null; sessions: CloudDoc[] }>;
   /**
+   * `stampedAt` = `updated` : écrit par la 2.1 ou plus (sinon, dernière écriture d'un appareil resté en 2.0, voir store.ts).
    * Remplace dans `users/{uid}` les champs de premier niveau de `patch` (ajoute `updated: Date.now()`), sans toucher aux
    * autres. Pas de `merge: true` : il fusionne aussi les objets imbriqués, donc une clé retirée du profil (remplacement
    * annulé, réglage réinitialisé, jour déplacé…) resterait en ligne et reviendrait au rechargement.
@@ -133,7 +134,8 @@ export function createLegacyCloudRepo(load: FirebaseLoader): LegacyCloudRepo {
     },
     async mergeUser(uid, patch) {
       const { db, m } = await load();
-      const doc = clean({ ...patch, updated: Date.now() });
+      const now = Date.now();
+      const doc = clean({ ...patch, updated: now, stampedAt: now });
       await m.setDoc(m.doc(db, 'users', uid), doc, { mergeFields: Object.keys(doc) });
     },
     async putSession(uid, session) {

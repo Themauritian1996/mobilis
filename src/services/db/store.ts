@@ -20,6 +20,7 @@ import {
   parseBackup,
 } from './local/migrations.ts';
 import { backupSettings, clearPendingRx, restoreSettings, type RxAi } from './local/settings.ts';
+import { consentOf, resolveConsent, withConsent } from './local/share-consent.ts';
 import type { StoredData, StoredJournalEntry, StoredProfile, StoredSession } from './local/stored.ts';
 
 export * from './local/settings.ts';
@@ -213,6 +214,39 @@ function withdrawIfNeeded(uid: string, prev: StoredProfile | null, next: StoredP
   }
 }
 
+/** Applique au profil de l'appareil le choix de partage le plus récent ; `true` si le document en ligne est à corriger. */
+function adoptConsent(uid: string, c: Cache, local: StoredProfile | null, d: CloudDoc | null): boolean {
+  if (!c.profile) return false;
+  const r = resolveConsent(local, d);
+  const prev = c.profile;
+  c.profile = withConsent(prev, r);
+  if (c.profile !== prev) {
+    LS.set(key(), c);
+    withdrawIfNeeded(uid, prev, c.profile);
+  }
+  return r.fix;
+}
+/** Profil et journal en attente. Avant d'envoyer le profil, relit le choix de partage fait ailleurs entre-temps. */
+async function sendUser(uid: string, c: Cache): Promise<void> {
+  if (readPending(uid).profile) {
+    const d = await cloud.readUserDoc(uid); // illisible : rien n'est envoyé, le profil reste en attente
+    if (c !== cache || user?.uid !== uid) return;
+    adoptConsent(uid, c, c.profile, d);
+  }
+  const p = readPending(uid);
+  const patch: CloudDoc = {};
+  if (p.profile) {
+    const { on, at } = consentOf(c.profile);
+    Object.assign(patch, { profile: c.profile, profileAt: p.profile, consent: { share: on, at } });
+  }
+  if (p.journal) Object.assign(patch, { journal: c.journal, journalAt: p.journal });
+  if (!Object.keys(patch).length) return;
+  await cloud.mergeUser(uid, patch);
+  editPending(uid, (q) => {
+    for (const f of ['profile', 'journal'] as const) if (p[f] && q[f] === p[f]) Reflect.deleteProperty(q, f);
+  });
+}
+
 /** Envoie les écritures en attente du compte courant ; ce qui échoue reste en attente. */
 async function sendPending(): Promise<void> {
   const c = cache;
@@ -220,15 +254,7 @@ async function sendPending(): Promise<void> {
   const uid = (user as AppUser).uid;
   const p = readPending(uid);
   const ops: Promise<void>[] = [];
-  const fields = (['profile', 'journal'] as const).filter((f) => p[f]);
-  if (fields.length)
-    ops.push(
-      cloud.mergeUser(uid, Object.fromEntries(fields.map((f) => [f, c[f]]))).then(() =>
-        editPending(uid, (q) => {
-          for (const f of fields) if (q[f] === p[f]) Reflect.deleteProperty(q, f);
-        }),
-      ),
-    );
+  if (p.profile || p.journal) ops.push(sendUser(uid, c));
   const done = (kind: 'put' | 'del', id: string, at: number) => (): void =>
     editPending(uid, (q) => {
       if (q[kind][id] === at) Reflect.deleteProperty(q[kind], id);
@@ -273,12 +299,22 @@ function mergeRemote(c: Cache, d: CloudDoc | null, remote: CloudDoc[], p: Pendin
       journal: (d['journal'] as StoredJournalEntry[]) || [],
     };
     const local: StoredData = { profile: c.profile, sessions: [], journal: c.journal };
+    // Chaque partie a sa date : une note au journal ne rend pas le profil « plus récent ». Dernière écriture faite par
+    // une version ≤ 2.0 (sans repères) : on ne sait pas laquelle a changé, `updated` vaut pour les deux.
     const updated = Number(d['updated']) || 0;
+    const dated = updated > 0 && d['stampedAt'] === d['updated'];
+    const at = (f: 'profileAt' | 'journalAt'): number => (dated ? Number(d[f]) || 0 : updated);
     // Modifié ailleurs après la modification locale : la copie en ligne prime, complétée par les mesures de l'appareil
     if (!p.profile) c.profile = online.profile || c.profile;
-    else if (updated > p.profile) c.profile = mergeBackup(online, local).profile;
+    else if (at('profileAt') > p.profile) {
+      c.profile = mergeBackup(online, local).profile;
+      p.profile = stamp(); // fusion des deux : nouvelle version, à renvoyer
+    }
     if (!p.journal) c.journal = (d['journal'] as StoredJournalEntry[]) || c.journal;
-    else if (updated > p.journal) c.journal = mergeBackup(local, online).journal;
+    else if (at('journalAt') > p.journal) {
+      c.journal = mergeBackup(local, online).journal;
+      p.journal = stamp();
+    }
   }
   if (remote.length) {
     const byId = new Map(remote.map((s) => [String(s['id']), s as unknown as StoredSession]));
@@ -332,7 +368,8 @@ async function readData(): Promise<Cache> {
       rememberShared(uid, onlineCodes(d));
       keepUnsentBefore21(uid, c, remote);
       const before = c.profile;
-      mergeRemote(c, d, remote, readPending(uid));
+      editPending(uid, (p) => mergeRemote(c, d, remote, p));
+      if (adoptConsent(uid, c, before, d)) editPending(uid, (p) => void (p.profile ??= stamp()));
       withdrawIfNeeded(uid, before, c.profile); // retiré ou changé sur un autre appareil (peut-être resté en 2.0)
       LS.set(k, c);
     } catch (e) {
@@ -353,8 +390,18 @@ async function readData(): Promise<Cache> {
  */
 const ready = (): Cache | null => (loading ? null : cache);
 
-function setProfile(c: Cache, next: StoredProfile | null): void {
+/** Choix du partage fait sur cet appareil : daté. Une copie du profil plus ancienne que le dernier choix ne le change pas. */
+function datedConsent(prev: StoredProfile | null, next: StoredProfile): StoredProfile {
+  const a = consentOf(prev);
+  const b = consentOf(next);
+  if (prev && b.at < a.at) return withConsent(next, a);
+  const moved = cleanCode(prev?.rxCode) !== cleanCode(next.rxCode);
+  if (a.on === b.on && !(moved && b.on)) return next;
+  return { ...next, shareAt: stamp() };
+}
+function setProfile(c: Cache, profile: StoredProfile | null): void {
   const prev = c.profile;
+  const next = profile && isCloud() ? datedConsent(prev, profile) : profile;
   c.profile = next;
   if (isCloud()) withdrawIfNeeded((user as AppUser).uid, prev, next);
 }
@@ -669,11 +716,12 @@ export async function listMyRx(): Promise<CloudDoc[]> {
 /**
  * Envoie le résumé partagé (il REMPLACE le précédent). `true` seulement si le serveur l'a reçu ; sinon `progressPending`
  * reste vrai et l'app le renvoie, recalculé, dès que possible. Hors ligne : rien n'est mis en file (il serait périmé).
+ * `report` : rapport envoyé à la demande du patient, permis sans partage automatique.
  */
 export async function pushProgress(
   code: string | null | undefined,
   summary: CloudDoc,
-  { waitMs = ACK_WAIT_MS }: { waitMs?: number } = {},
+  { waitMs = ACK_WAIT_MS, report = false }: { waitMs?: number; report?: boolean } = {},
 ): Promise<boolean> {
   if (!isCloud() || !code) return false;
   const uid = (user as AppUser).uid;
@@ -684,6 +732,17 @@ export async function pushProgress(
   let sent = false;
   const send = async (): Promise<void> => {
     const current = (): boolean => epoch === shareEpoch && user?.uid === uid;
+    // Autre appareil : partage coupé ou programme changé depuis ? Illisible : rien n'est envoyé.
+    const c = cache;
+    const d = await cloud.readUserDoc(uid);
+    if (!c || c !== cache || !current()) return;
+    if (adoptConsent(uid, c, c.profile, d)) await pushUser('profile');
+    const online = d?.['profile'] as StoredProfile | undefined;
+    const elsewhere = !!online && !readPending(uid).profile && cleanCode(online.rxCode) !== cleanCode(code);
+    if (!current() || elsewhere || (!report && !sharingWith(code))) {
+      editPending(uid, (p) => void Reflect.deleteProperty(p, 'progress'));
+      return;
+    }
     if (rememberShared(uid, [code]) || !savedCodes.has(uid + code)) {
       await cloud.mergeUser(uid, { sharedCodes: sharedCodes(uid) }); // avant l'envoi : jamais de fiche oubliée
       savedCodes.add(uid + code);

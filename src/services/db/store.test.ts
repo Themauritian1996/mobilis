@@ -168,6 +168,69 @@ describe('store : hors ligne puis en ligne', () => {
   });
 });
 
+describe('store : deux appareils', () => {
+  /** Change d'appareil : chacun garde son propre stockage. */
+  const disks = new Map<string, [string, string][]>();
+  let here = 'A';
+  async function on(id: string): Promise<Awaited<ReturnType<typeof Store.loadData>>> {
+    disks.set(here, [...mem]);
+    mem.clear();
+    for (const [k, v] of disks.get(id) ?? []) mem.set(k, v);
+    here = id;
+    const d = await start('u1');
+    await settled();
+    return d;
+  }
+  const base = { role: 'patient', rxCode: 'ABC234', shareProgress: true, levels: { squat: 2 } };
+  beforeEach(async () => {
+    disks.clear();
+    here = 'A';
+    await start('u1');
+    await S.saveProfile(base);
+  });
+
+  it('hors ligne, A coupe le partage et baisse un niveau ; B note seulement sa douleur : les choix de A restent', async () => {
+    await on('B');
+    await on('A');
+    net.mode = 'fail';
+    await S.saveProfile({ ...S.cachedProfile(), shareProgress: false, levels: { squat: 1 } });
+    await new Promise((r) => setTimeout(r, 5));
+    net.mode = 'ok';
+    await on('B');
+    await S.saveJournal({ day: '2026-01-02', pain: 4 });
+    const d = await on('A');
+    expect(d.profile).toMatchObject({ shareProgress: false, levels: { squat: 1 } });
+    expect(d.journal).toHaveLength(1);
+    expect(net.users.get('u1')).toMatchObject({ profile: { shareProgress: false, levels: { squat: 1 } } });
+  });
+
+  it('A resté ouvert avec un ancien profil : son enregistrement ne rétablit pas le partage coupé sur B', async () => {
+    const stale = S;
+    await on('B');
+    await S.saveProfile({ ...S.cachedProfile(), shareProgress: false });
+    await stale.saveProfile({ ...stale.cachedProfile(), days: [1] });
+    expect(net.users.get('u1')).toMatchObject({ profile: { shareProgress: false, days: [1] } });
+    expect(stale.cachedProfile()!['shareProgress']).toBe(false);
+  });
+
+  it('appareil resté en 2.0 qui réécrit l’ancien profil : le partage coupé le reste, partout', async () => {
+    const old = structuredClone(net.users.get('u1')!['profile']);
+    await S.saveProfile({ ...S.cachedProfile(), shareProgress: false });
+    net.users.set('u1', { ...net.users.get('u1'), profile: old, updated: Date.now() + 1000 }); // écriture 2.0
+    expect((await on('C')).profile!['shareProgress']).toBe(false);
+    expect(net.users.get('u1')).toMatchObject({ profile: { shareProgress: false } });
+  });
+
+  it('choix de partage illisible en ligne : le profil n’est pas envoyé, il reste en attente', async () => {
+    net.mode = 'fail';
+    await S.saveProfile({ ...S.cachedProfile(), days: [2] });
+    net.mode = 'ok';
+    expect(net.users.get('u1')!['profile']).not.toHaveProperty('days');
+    expect((await on('A')).profile!.days).toEqual([2]);
+    expect(net.users.get('u1')).toMatchObject({ profile: { days: [2] } });
+  });
+});
+
 describe('store : changement de compte', () => {
   it('les abonnés ne voient jamais le profil du compte précédent', async () => {
     await start('u1');

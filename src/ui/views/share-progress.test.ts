@@ -228,6 +228,22 @@ describe('partage retiré : la fiche du clinicien est supprimée', () => {
     expect(A.profile()!['reportShared'] ?? null).toBeNull();
   });
 
+  it('coupé ou programme changé sur un autre appareil : celui resté ouvert n’envoie plus rien', async () => {
+    const old = net.users.get('u1')!;
+    const at = Date.now() + 1000;
+    const cut = { ...(old['profile'] as object), shareProgress: false, shareAt: at };
+    net.users.set('u1', { ...old, profile: cut, consent: { share: false, at } });
+    await A.syncProgress();
+    expect(codes()).toEqual([]);
+    expect(A.profile()!['shareProgress']).toBe(false);
+
+    await A.updateProfile({ shareProgress: true });
+    const moved = net.users.get('u1')!;
+    net.users.set('u1', { ...moved, profile: { ...(moved['profile'] as object), rxCode: 'XYZ789' } });
+    await A.syncProgress();
+    expect(codes()).toEqual([]);
+  });
+
   it('partage redonné avant la fin du retrait : la nouvelle fiche reste', async () => {
     await A.syncProgress();
     net.ok = false;
