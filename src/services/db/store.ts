@@ -131,6 +131,8 @@ interface Pending {
   del: Record<string, number>;
   profile?: number;
   journal?: number;
+  /** Résumé partagé avec le clinicien pas encore reçu par le serveur : recalculé puis renvoyé (`progressPending`). */
+  progress?: number;
 }
 type UserField = 'profile' | 'journal';
 const PENDING = 'mobilis.pending.';
@@ -144,20 +146,21 @@ const readPending = (uid: string): Pending => ({
 function editPending(uid: string, fn: (p: Pending) => void): void {
   const p = readPending(uid);
   fn(p);
-  if (Object.keys(p.put).length || Object.keys(p.del).length || p.profile || p.journal) LS.set(PENDING + uid, p);
+  if (Object.keys(p.put).length || Object.keys(p.del).length || p.profile || p.journal || p.progress)
+    LS.set(PENDING + uid, p);
   else LS.del(PENDING + uid);
 }
 let lastStamp = 0;
 const stamp = (): number => (lastStamp = Math.max(lastStamp + 1, Date.now()));
 
 /** Attend la fin de l'envoi, sans jamais bloquer l'écran (hors ligne : aucune attente). */
-async function settle(op: Promise<void>): Promise<void> {
+async function settle(op: Promise<unknown>, waitMs = ACK_WAIT_MS): Promise<void> {
   if (globalThis.navigator?.onLine === false) return;
   let tm: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
     op,
     new Promise<void>((r) => {
-      tm = setTimeout(r, ACK_WAIT_MS);
+      tm = setTimeout(r, waitMs);
     }),
   ]);
   clearTimeout(tm);
@@ -548,11 +551,38 @@ export async function listMyRx(): Promise<CloudDoc[]> {
   return cloud.listRx((user as AppUser).uid);
 }
 
-export async function pushProgress(code: string | null | undefined, summary: CloudDoc): Promise<void> {
-  if (!isCloud() || !code) return;
+/**
+ * Envoie le résumé partagé (il REMPLACE le précédent). `true` seulement si le serveur l'a reçu ; sinon `progressPending`
+ * reste vrai et l'app le renvoie, recalculé, dès que possible. Hors ligne : rien n'est mis en file (il serait périmé).
+ */
+export async function pushProgress(
+  code: string | null | undefined,
+  summary: CloudDoc,
+  { waitMs = ACK_WAIT_MS }: { waitMs?: number } = {},
+): Promise<boolean> {
+  if (!isCloud() || !code) return false;
+  const uid = (user as AppUser).uid;
+  const at = stamp();
+  editPending(uid, (p) => void (p.progress = at));
+  if (globalThis.navigator?.onLine === false) return false;
+  let sent = false;
   await settle(
-    cloud
-      .putProgress(code, (user as AppUser).uid, summary)
-      .catch((e: unknown) => console.warn('Partage du suivi impossible', e)),
+    cloud.putProgress(code, uid, summary).then(
+      () => {
+        sent = true;
+        editPending(uid, (p) => {
+          if (p.progress === at) Reflect.deleteProperty(p, 'progress');
+        });
+      },
+      (e: unknown) => console.warn('Partage du suivi impossible', e),
+    ),
+    waitMs,
   );
+  return sent;
+}
+/** Un résumé attend d'être renvoyé au clinicien. */
+export const progressPending = (): boolean => isCloud() && !!readPending((user as AppUser).uid).progress;
+/** Le patient ne partage plus : plus rien à renvoyer. */
+export function dropPendingProgress(): void {
+  if (isCloud()) editPending((user as AppUser).uid, (p) => void Reflect.deleteProperty(p, 'progress'));
 }

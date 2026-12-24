@@ -30,6 +30,7 @@ import {
   go,
   render,
   profile,
+  resendProgress,
   updateProfile,
   type OnboardState,
   type PathCandidate,
@@ -624,6 +625,7 @@ export function rxToProfile(
     todayOver: null,
     phaseAt: 0,
     rxBase: rxBaseOf(rx),
+    ...(rx.code && rx.code === prev?.rxCode ? {} : { reportShared: null }), // rapport envoyé à un autre clinicien
     lang: getLang(),
     flareUntil: 0,
     equipment: rx.equip || prev?.equipment || null,
@@ -770,6 +772,7 @@ export async function viewRxImport(code: string): Promise<void> {
     const p = rxToProfile({ ...rx, days: o.days } as Rx, prev, {
       name: o.name.trim(),
       shareProgress: o.share,
+      ...(o.share ? {} : { reportShared: null }),
       trial: prev?.role === 'clinician',
       rxBase: rxBaseOf(rx as Rx), // prescription d'origine (les jours choisis ici par le patient n'en font pas partie)
     });
@@ -800,6 +803,7 @@ export function rxNews(rx: Rx, p: ObProfile, now: number = Date.now()): Record<s
 
 // Applique les mises à jour faites par le clinicien (vérifié à l'ouverture)
 export async function checkRxUpdate(): Promise<void> {
+  void resendProgress(); // résumé pour le clinicien resté en attente faute de réseau
   let p = profile() as ObProfile | undefined;
   if (!p?.rxCode || !navigator.onLine) return;
   const code = p.rxCode;
