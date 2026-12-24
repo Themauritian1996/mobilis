@@ -411,6 +411,12 @@ export function weeklyReview(profile: Profile, sessions: readonly Session[], now
   const path = pathologyById(profile.pathology);
   const last7 = sessions.filter((s) => now - s.date < 7 * DAY);
   const pains = last7
+/** Phase déjà changée par la revue dans les 7 derniers jours (`phaseAt`) : une seule phase à la fois, puis une semaine de suivi. */
+const phaseSettling = (profile: Profile, now: number): boolean => {
+  const at = typeof profile['phaseAt'] === 'number' ? profile['phaseAt'] : 0;
+  return at > 0 && at >= (profile.rxAt || 0) && at >= (profile.startDate || 0) && dayNumber(now) - dayNumber(at) < 7;
+};
+
     .flatMap((s) => s.items.map((i) => i.pain))
     .filter((x): x is number => x !== undefined && x !== null);
   const painMax = path?.painMax ?? 4;
@@ -422,6 +428,7 @@ export function weeklyReview(profile: Profile, sessions: readonly Session[], now
 }
 
 export interface NextPhaseInfo {
+  if (phaseSettling(profile, now)) return { week, phase: profile.phase || 1 };
   done: boolean;
   protocol?: boolean;
   phase?: number;
@@ -469,7 +476,7 @@ export function nextPhaseInfo(profile: Profile, sessions: readonly Session[], no
     phase,
     painMax,
     locked: !!profile.lockPhase,
-    weeksLeft: Math.max(0, needWeek - week),
+    weeksLeft: Math.max(phaseSettling(profile, now) ? 1 : 0, needWeek - week),
     sessionsNeeded: Math.max(0, 2 - last7.length),
     painOk: !pains.length || (avg(pains) as number) <= painMax,
     painAvg: avg(pains),
