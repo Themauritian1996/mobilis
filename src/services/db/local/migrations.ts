@@ -61,14 +61,20 @@ export function makeBackup({
   sessions,
   journal,
   user,
+  uid,
   settings,
-}: Partial<StoredData> & { user?: string | undefined; settings?: object | undefined } = {}): string {
+}: Partial<StoredData> & {
+  user?: string | undefined;
+  uid?: string | undefined;
+  settings?: object | undefined;
+} = {}): string {
   return JSON.stringify(
     {
       app: BACKUP_APP,
       v: BACKUP_VERSION,
       exported: new Date().toISOString(),
       user: user || 'local',
+      ...(uid ? { uid } : {}),
       profile: profile || null,
       sessions: sessions || [],
       journal: journal || [],

@@ -348,12 +348,65 @@ describe('sauvegarde et restauration', () => {
     mem.clear();
     net.users.clear();
     await start('u2');
-    await S.importData(file, { replaceProfile: true });
+    await S.importData(file, { replaceProfile: true, otherAccount: true });
     expect(S.settings()).toMatchObject({ textSize: 130, countPartial: false, weekStart: 1, geminiKey: '' });
     // Fichier abîmé ou fusion dans un profil existant : réglages actuels gardés
-    await S.importData(file.replace('130', '"x"'), { replaceProfile: true });
+    await S.importData(file.replace('130', '"x"'), { replaceProfile: true, otherAccount: true });
     S.saveSettings({ textSize: 100 });
-    await S.importData(file);
+    await S.importData(file, { otherAccount: true });
     expect(S.settings().textSize).toBe(100);
+  });
+
+  const shared = { role: 'patient', pathology: 'oa_knee', rxCode: 'ABC234', shareProgress: true };
+  const withReport = { ...shared, reportShared: { code: 'ABC234', part: {} } };
+
+  it('sauvegarde d’un autre compte : refusée sans accord, rien n’est modifié ni envoyé', async () => {
+    await start('u1');
+    await S.saveProfile(withReport);
+    await S.saveSession(ses('s1'));
+    const file = S.exportData();
+    await start('u2');
+    await S.saveProfile({ role: 'patient', name: 'Autre' });
+    expect(S.backupOrigin(file)).toEqual({ same: false, from: 'u1@x.y' });
+    await expect(S.importData(file)).rejects.toMatchObject({ code: S.OTHER_ACCOUNT });
+    expect((await S.loadData()).sessions).toEqual([]);
+    expect(net.sessions.get('u2')!.size).toBe(0);
+  });
+
+  it('acceptée : partage coupé et rapport oublié, dans un compte neuf comme dans un compte qui partageait', async () => {
+    await start('u1');
+    await S.saveProfile(withReport);
+    const file = S.exportData();
+    for (const mine of [null, { ...withReport, rxCode: 'XYZ789' }]) {
+      net.users.delete('u2');
+      mem.clear();
+      await start('u2');
+      if (mine) await S.saveProfile(mine);
+      await S.importData(file, { replaceProfile: !mine, otherAccount: true });
+      expect(net.users.get('u2')).toMatchObject({ profile: { shareProgress: false, reportShared: null } });
+      expect((await start('u2')).profile!['shareProgress']).toBe(false);
+    }
+  });
+
+  it('même compte : aucun accord demandé ; le consentement du compte reste, jamais celui du fichier', async () => {
+    await start('u1');
+    await S.saveProfile(withReport);
+    const file = S.exportData();
+    await S.importData(file);
+    expect(S.cachedProfile()).toMatchObject({ shareProgress: true, reportShared: { code: 'ABC234' } });
+    await S.saveProfile({ ...S.cachedProfile(), shareProgress: false, reportShared: null });
+    await S.importData(file, { replaceProfile: true });
+    expect(S.cachedProfile()).toMatchObject({ shareProgress: false, reportShared: null });
+  });
+
+  it('origine : appareil sans compte → compte en ligne demande l’accord ; anciens fichiers reconnus au courriel', async () => {
+    await start('u1');
+    const f = (o: object): string => JSON.stringify({ app: 'mobilis-backup', sessions: [], ...o });
+    expect(S.backupOrigin(f({ user: 'local', uid: 'local' }))).toEqual({ same: false, from: null });
+    expect(S.backupOrigin(f({ user: 'U1@x.y' })).same).toBe(true);
+    expect(S.backupOrigin(f({ user: 'u2@x.y' })).same).toBe(false);
+    expect(S.backupOrigin(f({})).same).toBe(false);
+    expect(S.backupOrigin(f({ user: 'local' }), null).same).toBe(true);
+    expect(S.backupOrigin(f({ user: 'u1@x.y' }), null).same).toBe(false);
   });
 });

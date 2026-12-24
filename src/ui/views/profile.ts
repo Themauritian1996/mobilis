@@ -22,6 +22,7 @@ import { langPicker } from '../components/design.ts';
 import { confirmSheet } from '../components/sheet.ts';
 import { saveFile } from '../components/files.ts';
 import { exportBackup, importBackup } from '../../services/db/backup.ts';
+import { confirmBackup } from '../components/backup-confirm.ts';
 import { backupToast } from '../components/backup-toast.ts';
 import { layName } from './onboarding.ts';
 import { $app, askImageConsent, bindTrialBar, patchProfile, prof as profOf, trialBar } from './shared.ts';
@@ -331,7 +332,10 @@ export function viewProfile(): void {
     const f = (e.target as HTMLInputElement).files?.[0];
     if (!f) return;
     try {
-      const r = await importBackup(await f.text(), { replaceProfile: !profile()?.pathology });
+      const text = await f.text();
+      const ok = await confirmBackup(text, store.currentUser());
+      if (!ok) return;
+      const r = await importBackup(text, { replaceProfile: !profile()?.pathology, ...ok });
       state.data = await store.loadData();
       applyTheme(); // réglages d'affichage de la sauvegarde
       toast(backupToast(r), 6000);

@@ -9,6 +9,7 @@ import { cap, isNative, listenNativeAuthReturn, openExternal } from '../../platf
 import { createFirebaseAuth, createFirebaseLoader } from '../auth/firebase/index.ts';
 // eslint-disable-next-line no-restricted-imports
 import { createLegacyCloudRepo, type CloudDoc } from './firebase/index.ts';
+import { AppError } from '../../core/errors.ts';
 import { isNetworkError } from './errors.ts';
 import { LS } from './local/local-store.ts';
 import {
@@ -463,19 +464,49 @@ export async function saveSession(session: StoredSession): Promise<void> {
 
 // Sauvegarde (fichier JSON) : profil + séances + journal, sans clé ni jeton
 export function exportData(): string {
-  return makeBackup({ ...cache, user: user?.email || 'local', settings: backupSettings() });
+  return makeBackup({
+    ...cache,
+    user: user?.email || 'local',
+    uid: isCloud() ? user?.uid : 'local',
+    settings: backupSettings(),
+  });
 }
-// Restauration : fusionne dans les données actuelles (séances par id, journal par jour). Retourne { sessions, journal, profile }.
+export const OTHER_ACCOUNT = 'backup_other_account';
+/** Compte d'où vient une sauvegarde : `same` = le compte courant ; `from` = courriel, ou null (appareil sans compte, inconnu). */
+export function backupOrigin(text: string, to: AppUser | null = user): { same: boolean; from: string | null } {
+  const d = (JSON.parse(text) ?? {}) as { user?: unknown; uid?: unknown };
+  const from = typeof d.user === 'string' && d.user && d.user !== 'local' ? d.user : null;
+  const here = to && !to.local ? to : null;
+  if (typeof d.uid === 'string' && d.uid) return { same: d.uid === (here?.uid ?? 'local'), from };
+  // Fichiers d'avant : courriel du compte, ou « local »
+  if (!here) return { same: !from, from };
+  return { same: !!from && from.toLowerCase() === (here.email ?? '').toLowerCase(), from };
+}
+/**
+ * Restauration : fusionne dans les données actuelles (séances par id, journal par jour). Retourne { sessions, journal, profile }.
+ * Sauvegarde d'un autre compte : refusée (`OTHER_ACCOUNT`) sans `otherAccount`, accord explicite de l'utilisateur ; le partage
+ * avec le clinicien est alors coupé. Le consentement ne vient JAMAIS du fichier : celui du compte reste, sinon coupé.
+ */
 export async function importData(
   text: string,
-  { replaceProfile = false }: { replaceProfile?: boolean } = {},
+  { replaceProfile = false, otherAccount = false }: { replaceProfile?: boolean; otherAccount?: boolean } = {},
 ): Promise<{ sessions: number; journal: number; profile: boolean }> {
   const bk = parseBackup(text);
-  await loadData();
-  const c = cache as Cache;
+  const { same } = backupOrigin(text);
+  if (!same && !otherAccount) throw new AppError(OTHER_ACCOUNT, 'Sauvegarde d’un autre compte : accord requis');
+  const c = await loadData();
   const merged = mergeBackup(c, bk, { replaceProfile });
   const before = c.sessions.length;
   if (replaceProfile || !c.profile) restoreSettings(bk.settings); // nouvel appareil : réglages de l'ancien
+  if (merged.profile) {
+    const keep = same && c.profile;
+    merged.profile = {
+      ...merged.profile,
+      shareProgress: keep ? keep['shareProgress'] === true : false,
+      shareAt: keep ? consentOf(keep).at : stamp(),
+      reportShared: keep ? (keep['reportShared'] ?? null) : null,
+    };
+  }
   setProfile(c, merged.profile);
   c.sessions = merged.sessions;
   c.journal = merged.journal;
