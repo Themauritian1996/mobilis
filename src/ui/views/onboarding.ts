@@ -23,6 +23,7 @@ import * as store from '../../../www/js/store.js';
 import { canToggleDay, toggleDay } from '../../../www/js/longterm.js';
 import { doseText } from '../../domains/rehab/training.ts';
 import { rxExtrasRom } from '../../domains/outcomes/rom.ts';
+import { rxBaseOf, rxUpdatePatch } from '../../domains/rehab/rx-update.ts';
 import { scheduleReminders } from '../../domains/rehab/calendar.ts';
 import {
   state,
@@ -617,7 +618,12 @@ export function rxToProfile(
     rxAt: Date.now(),
     clinician: rx.clinician || '',
     rxNotes: rx.notes || '',
-    nextVisit: rx.nextVisit || prev?.nextVisit || null,
+    nextVisit: rx.nextVisit || null, // rendez-vous fixé par ce programme seulement
+    // Nouveau programme : les réglages du patient sur l'ancien ne remplacent pas les doses du clinicien
+    doseOver: {},
+    todayOver: null,
+    phaseAt: 0,
+    rxBase: rxBaseOf(rx),
     lang: getLang(),
     flareUntil: 0,
     equipment: rx.equip || prev?.equipment || null,
@@ -765,6 +771,7 @@ export async function viewRxImport(code: string): Promise<void> {
       name: o.name.trim(),
       shareProgress: o.share,
       trial: prev?.role === 'clinician',
+      rxBase: rxBaseOf(rx as Rx), // prescription d'origine (les jours choisis ici par le patient n'en font pas partie)
     });
     await store.saveProfile(p);
     store.clearPendingRx();
@@ -778,39 +785,44 @@ export async function viewRxImport(code: string): Promise<void> {
   draw();
 }
 
+/** Correctif du profil pour une nouvelle version du programme suivi : seulement ce que le clinicien a changé. */
+export function rxNews(rx: Rx, p: ObProfile, now: number = Date.now()): Record<string, unknown> {
+  const extras = rxExtras(rx, p);
+  return {
+    rxVersion: rx.version,
+    rxNotes: rx.notes || '',
+    nextVisit: rx.nextVisit || null, // retiré par le clinicien : retiré ici aussi
+    clinician: rx.clinician || p.clinician,
+    ...extras,
+    ...rxUpdatePatch(p, rx, extras['rxDose'] as Parameters<typeof rxUpdatePatch>[2], now),
+  };
+}
+
 // Applique les mises à jour faites par le clinicien (vérifié à l'ouverture)
 export async function checkRxUpdate(): Promise<void> {
-  const p = profile() as ObProfile | undefined;
+  let p = profile() as ObProfile | undefined;
   if (!p?.rxCode || !navigator.onLine) return;
+  const code = p.rxCode;
   const last = +(sessionStorage.getItem('mobilis.rxCheck') || 0);
   if (Date.now() - last < 10 * 60000) return;
   sessionStorage.setItem('mobilis.rxCheck', String(Date.now()));
   try {
-    const rx = (await store.getRx(p.rxCode as string)) as unknown as Rx | null;
+    const rx = (await store.getRx(code)) as unknown as Rx | null;
+    p = profile() as ObProfile | undefined; // le patient a pu changer un réglage, de programme ou de compte entre-temps
+    if (p?.rxCode !== code) return;
     if (!rx) {
       if (p.role !== 'clinician' && store.settings().sharedAI?.rxCode === p.rxCode) store.applySharedAI(null);
       return;
     } // programme supprimé : l'accès IA s'arrête
     if ((rx.version || 1) <= (p.rxVersion || 1)) {
+      // Ancien profil : le programme en ligne est celui déjà reçu, on le mémorise pour comparer le prochain
+      if (!p['rxBase'] && rx.ids && (rx.version || 1) === (p.rxVersion || 1))
+        await updateProfile({ rxBase: rxBaseOf(rx) });
       if (p.role !== 'clinician' && rx.ai && !store.settings().sharedAI) store.applySharedAI(sharedOf(rx));
       return;
     }
-    const days = rx.days?.length ? rx.days : p.days;
     const np = (await updateProfile({
-      phase: rx.phase,
-      plan: { phase: rx.phase, ids: rx.ids },
-      levels: { ...(p.levels || {}), ...(rx.levels || {}) },
-      lockPhase: !rx.auto,
-      rxVersion: rx.version,
-      rxAt: Date.now(),
-      rxNotes: rx.notes || '',
-      nextVisit: rx.nextVisit || p.nextVisit,
-      clinician: rx.clinician || p.clinician,
-      days,
-      perWeek: days?.length || p.perWeek,
-      equipment: rx.equip || p.equipment || null,
-      side: rx.side || p.side || null,
-      ...rxExtras(rx, p),
+      ...rxNews(rx, p),
     })) as ObProfile;
     if (np.role !== 'clinician') store.applySharedAI(sharedOf(rx)); // ajout, changement ou retrait de l'accès IA
     if (np.remind?.on) {
