@@ -27,6 +27,7 @@ import type {
 } from '../../../core/types/clinical.ts';
 import { STUDY_CONDITION_KEY } from '../../../core/types/clinical.ts';
 import type { IsoDateTime, MeasuredValue } from '../../../core/types/common.ts';
+import { FOLLOWUP_CONDITION_KEY } from '../../../domains/research/measures.ts';
 import type { ProstheticAssessment } from '../../../domains/prosthetics/index.ts';
 import { GAIT_FINDINGS, restorationGoals } from '../../../domains/gait/index.ts';
 
@@ -343,6 +344,7 @@ export interface StudyContext {
   readonly studyId?: string;
   readonly timepointId?: string;
   readonly condition?: string;
+  readonly followUpId?: string;
 }
 
 export interface CaptureArgs {
@@ -378,6 +380,7 @@ export function parseCaptureArgs(arg: string | undefined, arg2: string | undefin
   const study = q('study');
   const tp = q('tp');
   const cond = q('cond');
+  const fu = q('fu');
   return {
     patientId: dec(a.path),
     ...(b.path ? { baselineId: dec(b.path) } : {}),
@@ -385,6 +388,7 @@ export function parseCaptureArgs(arg: string | undefined, arg2: string | undefin
       ...(study ? { studyId: study } : {}),
       ...(tp ? { timepointId: tp } : {}),
       ...(cond ? { condition: cond } : {}),
+      ...(fu ? { followUpId: fu } : {}),
     },
   };
 }
@@ -429,6 +433,7 @@ export function buildAssessmentDoc(a: BuildAssessmentArgs): Assessment {
         ...(a.baselineId ? { baselineId: a.baselineId } : {}),
       }),
       ...(a.study?.condition ? { [STUDY_CONDITION_KEY]: a.study.condition } : {}),
+      ...(a.study?.followUpId ? { [FOLLOWUP_CONDITION_KEY]: a.study.followUpId } : {}),
     },
     metrics: metricResults(a.assessment.analyses),
     findings: findingResults(a.assessment, a.prosthetic),

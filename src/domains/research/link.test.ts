@@ -155,6 +155,39 @@ describe('avant / après le même jour (deux échéances de même fenêtre)', ()
   });
 });
 
+describe('marche lancée depuis une échéance en retard', () => {
+  it('compte pour cette échéance et pas pour un autre suivi du même gabarit', async () => {
+    const db = memoryDb();
+    const c = ctx();
+    const mk = (anchorDate: string) =>
+      createFollowUp(db, c, {
+        patientId: 'u1',
+        setBy: 'clinician',
+        anchorDate: anchorDate as IsoDate,
+        measures: [{ id: 'speed', kind: 'gait_metric_at_phase', label: 'Vitesse', metricId: 'gait_speed' }],
+        timepoints: [{ id: 'w2', label: 'T+2 sem', offsetDays: 14 }],
+      });
+    const fu = await mk('2026-01-01');
+    const old = await mk('2025-06-01');
+    // Fenêtre : 13 au 17 janvier ; capture faite le 25.
+    const late = metricAssessment('g1', 'u1', '2026-01-25T15:00:00.000Z', [{ metricId: 'gait_speed', value: 1 }], {
+      kind: 'gait',
+      timepointId: 'w2',
+      conditions: { followUpId: fu.id },
+    });
+    const run = (followUp: typeof fu) =>
+      reconcileFollowUp({
+        followUp,
+        assessments: [late],
+        today: '2026-01-25',
+        ownerUid: 'u1',
+        nowIso: '2026-01-25T15:00:00.000Z' as never,
+      }).done;
+    expect(run(fu)).toEqual({ w2: ['g1'] });
+    expect(run(old)).toEqual({});
+  });
+});
+
 describe('mesure faite le soir (heure locale)', () => {
   it('marche faite à 21 h le dernier jour de la fenêtre : reliée le soir même', async () => {
     const fu = await createFollowUp(memoryDb(), ctx(), {

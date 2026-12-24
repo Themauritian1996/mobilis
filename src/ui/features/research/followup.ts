@@ -131,7 +131,11 @@ function itemHtml(
   const rows = fu.measures
     .map((m) => {
       const done = it.doneMeasureIds.includes(m.id);
-      const href = measureHref(m, patientId, { studyId: fu.studyId, timepointId: it.timepoint.id });
+      const href = measureHref(m, patientId, {
+        studyId: fu.studyId,
+        timepointId: it.timepoint.id,
+        followUpId: fu.id,
+      });
       let act = '';
       if (!done && actionable) {
         if (isPainMeasure(m))
@@ -219,6 +223,7 @@ function render(root: HTMLElement, data: PatientFollowUpData, clin: boolean): vo
           studyId: fu?.studyId,
           timepointId: tp,
           condition: sel.value || undefined,
+          followUpId: fu?.id,
         });
       });
     };

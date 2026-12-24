@@ -20,7 +20,15 @@ import type {
 } from '../../core/types/clinical.ts';
 import { STUDY_CONDITION_KEY } from '../../core/types/clinical.ts';
 import type { IsoDateTime } from '../../core/types/common.ts';
-import { fromGaitSide, isGaitMeasure, isPainMeasure, measureUnit, PAIN_METRIC_ID, toGaitSide } from './measures.ts';
+import {
+  FOLLOWUP_CONDITION_KEY,
+  fromGaitSide,
+  isGaitMeasure,
+  isPainMeasure,
+  measureUnit,
+  PAIN_METRIC_ID,
+  toGaitSide,
+} from './measures.ts';
 import { followUpSchedule, localDay, todayIso, type ScheduleItem } from './schedule.ts';
 import { provides } from './values.ts';
 
@@ -97,6 +105,14 @@ export function completedMeasures(
   return out;
 }
 
+/** Échéance de ce suivi pour laquelle la capture de marche a été explicitement lancée, sinon null (rattachement par date). */
+function boundTimepoint(fu: FollowUp, a: Assessment): string | null {
+  if (a.patientId !== fu.patientId || (a.kind !== 'gait' && a.kind !== 'prosthetic_gait')) return null;
+  const from = a.conditions?.[FOLLOWUP_CONDITION_KEY];
+  const mine = from ? from === fu.id : !!a.studyId && a.studyId === fu.studyId;
+  return mine && fu.timepoints.some((x) => x.id === a.timepointId) ? (a.timepointId ?? null) : null;
+}
+
 const promKey = (id: string, ts: number): string => `p|${id}|${ts}`;
 const romKey = (test: string, side: string | null | undefined, ts: number): string => `r|${test}|${side ?? ''}|${ts}`;
 
@@ -141,6 +157,11 @@ export function reconcileFollowUp(input: ReconcileInput): ReconcileResult {
       { measures: fu.measures, done },
       new Map([...byId, ...created.map((a) => [a.id as string, a] as const)]),
     );
+  // Capture lancée depuis une échéance (« Faire l'analyse ») : rattachée à cette échéance, même en retard ou en avance.
+  for (const a of input.assessments) {
+    const tp = boundTimepoint(fu, a);
+    if (tp && fu.measures.some((m) => provides(m, a))) add(tp, a.id);
+  }
   const gaitByDate = [...input.assessments].sort((a, b) => a.performedAt.localeCompare(b.performedAt));
   const sched = followUpSchedule(fu, input.today, { completed: doneNow() });
   // Une ligne de journal ne sert qu'une échéance, y compris celles déjà reliées lors d'un passage précédent.
@@ -168,7 +189,7 @@ export function reconcileFollowUp(input: ReconcileInput): ReconcileResult {
     const pending = new Set(it.pendingMeasures.map((m) => m.id));
     // Marche : évaluation existante dans la fenêtre qui fournit la mesure.
     for (const a of gaitByDate) {
-      if (usedElsewhere(a.id, tp)) continue;
+      if (boundTimepoint(fu, a) || usedElsewhere(a.id, tp)) continue;
       if (a.patientId !== fu.patientId || (a.kind !== 'gait' && a.kind !== 'prosthetic_gait')) continue;
       if (!inWindow(it, localDay(a.performedAt), input.today)) continue;
       if (fu.measures.some((m) => pending.has(m.id) && isGaitMeasure(m) && provides(m, a))) {
