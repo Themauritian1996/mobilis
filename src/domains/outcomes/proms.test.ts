@@ -228,3 +228,25 @@ describe('summaryPart et suggestFor', () => {
     expect(suggestFor('lumbar').region).toContain('odi');
   });
 });
+
+describe('échéances : une seule fois et changement d’heure', () => {
+  const at = (m: number, d: number, h = 12): number => new Date(2026, m - 1, d, h).getTime();
+  it('« une fois à J+42 » reste dû à J+42 même si le patient l’a rempli librement avant', () => {
+    const plan = [{ id: 'sane', every: 0, first: 42 }];
+    const early = { id: 'sane', ts: at(1, 2), score: 40 };
+    expect(due(plan, [early], at(1, 1), at(1, 20))).toEqual([]);
+    expect(due(plan, [early], at(1, 1), at(2, 12)).map((x) => x.id)).toEqual(['sane']);
+    expect(due(plan, [early, { id: 'sane', ts: at(2, 12), score: 60 }], at(1, 1), at(3, 1))).toEqual([]);
+  });
+  it('« une fois » dès le départ : jamais redemandé', () => {
+    const plan = [{ id: 'sane', every: 0, first: 0 }];
+    expect(due(plan, [{ id: 'sane', ts: at(1, 2), score: 0 }], at(1, 5), at(2, 1))).toEqual([]);
+  });
+  it('passage à l’heure normale : pas dû la veille, retard compté en jours de calendrier', () => {
+    process.env['TZ'] = 'America/Toronto';
+    const plan = [{ id: 'sleep', every: 1, first: 0 }];
+    const log = [{ id: 'sleep', ts: new Date(2026, 9, 26, 0, 30).getTime(), score: 3 }]; // heure normale le 1er nov.
+    expect(due(plan, log, at(10, 1), new Date(2026, 10, 1, 12).getTime())).toEqual([]);
+    expect(due(plan, log, at(10, 1), new Date(2026, 10, 2, 0, 5).getTime())[0]?.overdueDays).toBe(0);
+  });
+});

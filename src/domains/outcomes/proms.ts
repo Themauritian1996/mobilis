@@ -296,6 +296,12 @@ const dayStart = (ts: number): number => {
   d.setHours(0, 0, 0, 0);
   return d.getTime();
 };
+/** Même heure n jours de calendrier plus tard (sans décalage au changement d'heure). */
+const addDays = (ts: number, n: number): number => {
+  const d = new Date(ts);
+  d.setDate(d.getDate() + n);
+  return d.getTime();
+};
 export function due(
   plan: readonly (PlanEntry | null | undefined)[] | null | undefined,
   log: readonly PromLogEntry[] | null | undefined,
@@ -310,17 +316,21 @@ export function due(
       .map((l) => l.ts as number)
       .sort((x, y) => x - y);
     const last = done.length ? (done[done.length - 1] as number) : null;
-    const every = Math.max(0, +(p.every ?? 0) || 0);
+    const every = Math.max(0, +(p.every ?? 0) || 0),
+      first = Math.max(0, +(p.first ?? 0) || 0);
     let dueTs: number;
-    if (isNil(last)) dueTs = (startTs || now) + Math.max(0, +(p.first ?? 0) || 0) * DAY;
-    else if (every === 0) continue;
-    else dueTs = Math.max(last + every * 7 * DAY, (startTs || 0) + Math.max(0, +(p.first ?? 0) || 0) * DAY);
+    if (isNil(last)) dueTs = addDays(startTs || now, first);
+    else if (every === 0) {
+      // « Une seule fois, à J+n » : une passation libre faite AVANT la date prévue ne remplace pas la passation prévue.
+      dueTs = startTs ? addDays(startTs, first) : 0;
+      if (first === 0 || last >= dayStart(dueTs)) continue;
+    } else dueTs = Math.max(addDays(last, every * 7), addDays(startTs || 0, first));
     if (now >= dayStart(dueTs))
       res.push({
         id: p.id,
         dueTs,
         lastTs: last,
-        overdueDays: Math.max(0, Math.floor((dayStart(now) - dayStart(dueTs)) / DAY)),
+        overdueDays: Math.max(0, Math.round((dayStart(now) - dayStart(dueTs)) / DAY)),
       });
   }
   return res;
