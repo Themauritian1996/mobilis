@@ -909,7 +909,7 @@ export const D: Readonly<Record<'fr' | 'en', Readonly<Record<string, string>>>> 
       "Ta clé Gemini reste sur ton serveur ; le programme ne transmet que l'adresse et le jeton. Le coach en direct par vidéo (WebSocket) ne passe pas par un relais : le coach précis (une image par répétition) le remplace. Voir docs/ai-proxy.md.",
     aiShKeyLbl: 'Clé Gemini à partager',
     aiShKeyWarn:
-      "Attention : la clé voyage dans le programme et sera lisible sur l'appareil de chaque patient. Dans Google Cloud (console.cloud.google.com → Identifiants), restreins-la : sites web autorisés https://themauritian1996.github.io/* et application Android ca.mobilis.app, puis fixe un quota et un budget d'alerte. Utilise une clé dédiée, jamais ta clé personnelle principale. Préfère le relais si possible.",
+      "Attention : la clé voyage dans le programme et sera lisible sur l'appareil de chaque patient. Dans Google Cloud (console.cloud.google.com → Identifiants), restreins-la : sites web autorisés https://mobilis-96a.pages.dev/* et application Android ca.mobilis.app, puis fixe un quota et un budget d'alerte. Utilise une clé dédiée, jamais ta clé personnelle principale. Préfère le relais si possible.",
     aiShUntil: "Date de fin de l'accès (facultatif)",
     aiShCap: "Plafond d'appels IA par jour et par patient",
     aiShBad: 'Accès IA : adresse https du relais ou clé manquante.',
@@ -2120,7 +2120,7 @@ export const D: Readonly<Record<'fr' | 'en', Readonly<Record<string, string>>>> 
       'Your Gemini key stays on your server; the program only carries the address and the token. The live video coach (WebSocket) cannot go through a relay: the precise coach (one frame per rep) replaces it. See docs/ai-proxy.md.',
     aiShKeyLbl: 'Gemini key to share',
     aiShKeyWarn:
-      "Warning: the key travels inside the program and will be readable on each patient's device. In Google Cloud (console.cloud.google.com → Credentials), restrict it: allowed websites https://themauritian1996.github.io/* and Android app ca.mobilis.app, then set a quota and a budget alert. Use a dedicated key, never your main personal one. Prefer the relay if you can.",
+      "Warning: the key travels inside the program and will be readable on each patient's device. In Google Cloud (console.cloud.google.com → Credentials), restrict it: allowed websites https://mobilis-96a.pages.dev/* and Android app ca.mobilis.app, then set a quota and a budget alert. Use a dedicated key, never your main personal one. Prefer the relay if you can.",
     aiShUntil: 'Access end date (optional)',
     aiShCap: 'AI calls per day per patient',
     aiShBad: 'AI access: https relay address or key missing.',

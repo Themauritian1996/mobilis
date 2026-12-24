@@ -926,7 +926,7 @@
 "aiShToken": "患者令牌（建议）",
 "aiShProxyD": "你的 Gemini 密钥保留在你的服务器上；方案只携带地址和令牌。实时视频教练（WebSocket）无法通过中继：由精准教练（每次重复一帧）代替。见 docs/ai-proxy.md。",
 "aiShKeyLbl": "要共享的 Gemini 密钥",
-"aiShKeyWarn": "注意：密钥会随方案传送，并可在每位患者的设备上读取。请在 Google Cloud（console.cloud.google.com → 凭据）中限制它：允许的网站 https://themauritian1996.github.io/* 和 Android 应用 ca.mobilis.app，并设置配额与预算提醒。请使用专用密钥，切勿使用你的主要个人密钥。如可能，优先使用中继。",
+"aiShKeyWarn": "注意：密钥会随方案传送，并可在每位患者的设备上读取。请在 Google Cloud（console.cloud.google.com → 凭据）中限制它：允许的网站 https://mobilis-96a.pages.dev/* 和 Android 应用 ca.mobilis.app，并设置配额与预算提醒。请使用专用密钥，切勿使用你的主要个人密钥。如可能，优先使用中继。",
 "aiShUntil": "访问结束日期（可选）",
 "aiShCap": "每位患者每天的 AI 调用上限",
 "aiShBad": "AI 访问：缺少 https 中继地址或密钥。",

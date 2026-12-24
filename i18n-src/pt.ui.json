@@ -926,7 +926,7 @@
 "aiShToken": "Token do paciente (aconselhado)",
 "aiShProxyD": "Sua chave do Gemini fica no seu servidor; o programa leva só o endereço e o token. O coach ao vivo por vídeo (WebSocket) não passa por um relé: o coach preciso (uma imagem por repetição) o substitui. Veja docs/ai-proxy.md.",
 "aiShKeyLbl": "Chave do Gemini a compartilhar",
-"aiShKeyWarn": "Atenção: a chave viaja dentro do programa e será legível no aparelho de cada paciente. No Google Cloud (console.cloud.google.com → Credenciais), restrinja-a: sites permitidos https://themauritian1996.github.io/* e app Android ca.mobilis.app, e defina uma cota e um alerta de orçamento. Use uma chave dedicada, nunca sua chave pessoal principal. Prefira o relé se puder.",
+"aiShKeyWarn": "Atenção: a chave viaja dentro do programa e será legível no aparelho de cada paciente. No Google Cloud (console.cloud.google.com → Credenciais), restrinja-a: sites permitidos https://mobilis-96a.pages.dev/* e app Android ca.mobilis.app, e defina uma cota e um alerta de orçamento. Use uma chave dedicada, nunca sua chave pessoal principal. Prefira o relé se puder.",
 "aiShUntil": "Data de fim do acesso (opcional)",
 "aiShCap": "Limite de chamadas IA por dia e paciente",
 "aiShBad": "Acesso IA: falta o endereço https do relé ou a chave.",

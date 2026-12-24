@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta http-equiv="Cache-Control" content="no-store" />
+    <title>Mobilis a déménagé</title>
+    <style>
+      body {
+        font:
+          18px/1.5 system-ui,
+          sans-serif;
+        max-width: 32rem;
+        margin: 12vh auto;
+        padding: 0 1.5rem;
+        color: #111;
+        background: #fff;
+      }
+      button,
+      a.b {
+        display: block;
+        width: 100%;
+        box-sizing: border-box;
+        min-height: 52px;
+        margin: 0.75rem 0;
+        padding: 0.75rem 1rem;
+        border-radius: 14px;
+        border: 1px solid #111;
+        font: inherit;
+        font-weight: 600;
+        text-align: center;
+        text-decoration: none;
+        background: #fff;
+        color: #111;
+        cursor: pointer;
+      }
+      button.p {
+        background: #111;
+        color: #fff;
+      }
+      small {
+        color: #555;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="m" hidden>
+      <h1>Mobilis a une nouvelle adresse</h1>
+      <p>Tes exercices et tes résultats sont enregistrés dans ce navigateur. Transfère-les en un clic.</p>
+      <p lang="en"><small>Mobilis has a new address. Your data is saved in this browser: move it in one tap.</small></p>
+      <button class="p" id="move">Transférer mes données / Move my data</button>
+      <button id="save">Garder une copie de sauvegarde / Save a backup</button>
+      <a class="b" id="go">Continuer sans transférer / Continue without moving</a>
+      <p id="s" role="status"></p>
+    </main>
+    <noscript><a href="https://mobilis-96a.pages.dev/">Mobilis</a></noscript>
+    <script src="ancienne-adresse.js"></script>
+  </body>
+</html>

@@ -23,11 +23,11 @@ Le relais n'accepte que : les modèles `gemini-*-flash` / `flash-lite` / `*-tts`
 ## Étape 2 : déployer la fonction sur Cloudflare Pages (gratuit)
 1. Crée un compte sur https://dash.cloudflare.com (gratuit).
 2. Workers et Pages → Créer → Pages → **Se connecter à Git** → choisis le dépôt de Mobilis (ou **Téléversement direct** du dossier du projet).
-3. Paramètres de compilation : commande de build vide, dossier de sortie `www`. Le dossier `functions/` à la racine est détecté automatiquement : l'adresse du relais sera `https://<ton-projet>.pages.dev/api/coach`.
+3. Paramètres de compilation : commande de build `bash scripts/fetch-model.sh && npm run build`, dossier de sortie `dist`, variable `NODE_VERSION` = `22` (`www` publierait l'ancienne version de l'app). Le dossier `functions/` à la racine est détecté automatiquement : l'adresse du relais sera `https://<ton-projet>.pages.dev/api/coach`.
 4. Après le premier déploiement : Paramètres → Variables et secrets → ajoute (type **Secret**) :
    - `GEMINI_API_KEY` : ta clé Gemini ;
    - **un** des deux modes de jeton :
-     - `PATIENT_TOKENS` : une liste de jetons séparés par des virgules, ex. `kine-2026-a,kine-2026-b` (le plus simple : un jeton par groupe de patients ; retire-en un pour couper l'accès) ;
+     - `PATIENT_TOKENS` : une liste de jetons séparés par des virgules, longs et aléatoires (au moins 20 caractères ; un code devinable donnerait accès à ton quota Gemini) (le plus simple : un jeton par groupe de patients ; retire-en un pour couper l'accès) ;
      - ou `TOKEN_SECRET` : un long secret au hasard ; les jetons sont alors générés avec une date d'expiration (voir ci-dessous).
    - recommandé en production : `ALLOWED_ORIGINS` (origines web autorisées séparées par des virgules, ex. `https://themauritian1996.github.io,https://mon-domaine.ca` — la même origine et l'APK `https://localhost` / `http://localhost` / `capacitor://localhost` restent autorisés ; toute autre origine reçoit `403`, et la réponse renvoie `Vary: Origin`).
    - facultatif : `ALLOWED_MODELS` (liste exacte de modèles autorisés), `GEMINI_MODEL`, `ALLOW_PUBLIC_COACH` (`true` uniquement si tu veux laisser les routes `set` / `week` / `reply` / `tts` / `transcribe` accessibles sans jeton ni contrôle d'origine tiers — déconseillé ; `gen` exige toujours un jeton).
@@ -51,7 +51,7 @@ Le jeton affiché (`2027-06-30.xxxxxxxx…`) cesse de fonctionner après cette d
 
 ## Mode « clé partagée » (déconseillé)
 Sans serveur, tu peux mettre ta clé dans le programme. **Elle est alors lisible sur l'appareil de chaque patient** (et, sans compte, dans le lien). Obligatoire dans ce cas, dans Google Cloud (Identifiants → ta clé → Restrictions) :
-- Restrictions d'application : **Sites web** `https://themauritian1996.github.io/*` **et** application **Android** (nom du paquet `ca.mobilis.app`, avec l'empreinte SHA-1 de l'APK) ;
+- Restrictions d'application : **Sites web** `https://mobilis-96a.pages.dev/*` **et** application **Android** (nom du paquet `ca.mobilis.app`, avec l'empreinte SHA-1 de l'APK) ;
 - Restriction d'API : Generative Language API seulement ;
 - quota quotidien bas et budget avec alerte.
 Avec un compte Mobilis, le programme est enregistré sous un code (Firestore) et la clé n'apparaît **pas** dans l'URL ; sans compte, elle est incluse dans le lien (Mobilis t'avertit).

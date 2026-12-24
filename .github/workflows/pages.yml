@@ -17,8 +17,9 @@ concurrency:
 
 jobs:
   deploy:
+    # Dépôt privé : GitHub Pages (gratuit) n'existe plus, le site est servi par Cloudflare Pages (docs/hebergement-prive.md).
     # Garde-fou v2 : ne jamais publier une autre branche que main (ex. lancement manuel depuis dev-v2).
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !github.event.repository.private
     runs-on: ubuntu-latest
     environment:
       name: github-pages
