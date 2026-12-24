@@ -86,6 +86,39 @@
         sessions: d.sessions || [],
         journal: d.journal || [],
       };
+      // Dossiers cliniques et programmes de cet appareil : même format que src/services/db/backup.ts, sans clé IA.
+      var docs = [];
+      records
+        .concat(
+          Object.keys(items)
+            .filter(function (k) {
+              return k.indexOf('mobilis.v2.') === 0;
+            })
+            .map(function (k) {
+              return [k, items[k]];
+            }),
+        )
+        .forEach(function (r) {
+          if (r[0].indexOf('mobilis.v2.local.') !== 0) return;
+          try {
+            var e = JSON.parse(r[1]);
+            if (e && e.col && e.doc && !e.foreign) docs.push({ col: e.col, doc: e.doc });
+          } catch (err) {
+            /* entrée illisible : ignorée */
+          }
+        });
+      if (docs.length) out.records = { v: 1, uid: 'local', gait: true, docs: docs };
+      try {
+        var rx = JSON.parse(items['mobilis.myRx'] || '[]').map(function (x) {
+          var y = Object.assign({}, x);
+          delete y.ai;
+          delete y.packed;
+          return y;
+        });
+        if (rx.length) out.programs = rx;
+      } catch (err) {
+        /* aucun programme */
+      }
       var a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' }));
       a.download = 'mobilis-sauvegarde.json';

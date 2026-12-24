@@ -1,5 +1,5 @@
 /** Plan de traitement : [fr, en, es, pt, ar, zh]. Le français est la clé (domaines gait, prosthetics, treatment). */
-import type { Row } from './content.ts';
+import type { Row } from './content-row.ts';
 
 export const CONTENT_PLAN: readonly Row[] = [
   // Défauts de marche

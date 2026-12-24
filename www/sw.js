@@ -48,6 +48,6 @@ async function networkFirst(req) {
 
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
-  if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.includes('/api/')) return;
+  if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.includes('/api/') || u.pathname === '/Mobilis.apk') return;
   e.respondWith(HEAVY.test(u.pathname) ? cacheFirst(e.request) : networkFirst(e.request));
 });

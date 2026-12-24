@@ -103,8 +103,8 @@ export function viewHome(): void {
   const done = new Set((s?.items || []).filter((i) => !i.partial).map((i) => i.id));
   const nDone = prog.filter((x) => done.has(x.id)).length;
   const pct = prog.length ? Math.round((nDone / prog.length) * 100) : 0;
-  const ws: { sessions?: number; pain?: number | null; quality?: number | null } =
-    P.weeklyStats(prof, sessions()).slice(-1)[0] || {};
+  // 7 derniers jours, comme le rapport et la fiche du clinicien (la semaine du programme peut commencer aujourd'hui)
+  const last7 = P.progressSummary(prof, sessions());
   const next = nextExercise();
   const today = P.todayKey();
   const todayJournal = journal().find((j) => j.day === today);
@@ -135,9 +135,9 @@ export function viewHome(): void {
     </div>
 
     <div class="list" style="margin-top:12px"><div class="kpis">
-      <div><b>${ws.sessions ?? 0}<small>/${P.plannedPerWeek(prof)}</small></b><span>${t('sessions')}</span></div>
-      <div><b>${!isNil(ws.pain) ? fmtNum(ws.pain, 1, 1) : '–'}</b><span>${t('avgPain')}</span></div>
-      <div><b>${!isNil(ws.quality) ? Math.round(ws.quality * 100) + '%' : '–'}</b><span>${t('quality')}</span></div></div></div>
+      <div><b>${last7.sessions7}<small>/${last7.planned}</small></b><span>${t('sessions7')}</span></div>
+      <div><b>${!isNil(last7.pain7) ? fmtNum(last7.pain7, 1, 1) : '–'}</b><span>${t('avgPain')}</span></div>
+      <div><b>${!isNil(last7.quality7) ? last7.quality7 + '%' : '–'}</b><span>${t('quality')}</span></div></div></div>
     ${isPatientView && homeChipBadges(badgeProf) ? `<div class="row wrap" style="margin-top:12px;gap:8px">${homeChipBadges(badgeProf)}</div>` : ''}
     ${isPatientView ? iosInstallCardHtml() : ''}
 

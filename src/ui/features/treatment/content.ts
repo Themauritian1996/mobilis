@@ -7,8 +7,9 @@
 import { getLang } from '../../../../www/js/i18n.js';
 import { CONTENT_DEVICES } from './content-devices.ts';
 import { CONTENT_PLAN } from './content-plan.ts';
+import type { Row } from './content-row.ts';
 
-export type Row = readonly [fr: string, en: string, es: string, pt: string, ar: string, zh: string];
+export type { Row };
 const LANGS = ['fr', 'en', 'es', 'pt', 'ar', 'zh'] as const;
 export const CONTENT: readonly Row[] = [...CONTENT_DEVICES, ...CONTENT_PLAN];
 

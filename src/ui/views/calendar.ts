@@ -137,7 +137,7 @@ export function viewCalendar(): void {
         .join('')}</div>
       <div class="legend" style="margin-top:12px"><span><i class="d-done"></i>${t('calDone')}</span><span><i class="d-plan" style="height:6px;width:6px;border-radius:50%"></i>${t('calPlanned')}</span><span><i class="d-miss"></i>${t('calMissed')}</span><span><i class="d-appt"></i>${t('calAppt')}</span></div>
     </div>
-    <div class="list" style="margin-top:10px"><div class="kpis"><div><b>${monthDone}</b><span>${tp('sessionsMonth', monthDone)}</span></div><div><b>${adh.pct}%</b><span>${t('adherence')}</span></div><div><b>${P.weekNumber(prof)}</b><span>${t('week')}</span></div></div></div>
+    <div class="list" style="margin-top:10px"><div class="kpis"><div><b>${monthDone}</b><span>${tp('sessionsMonth', monthDone)}</span></div><div><b>${adh.planned ? adh.pct + '%' : '–'}</b><span>${t('adherence')}</span></div><div><b>${P.weekNumber(prof)}</b><span>${t('week')}</span></div></div></div>
 
     <h2>${selDate.toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
     <div class="list">

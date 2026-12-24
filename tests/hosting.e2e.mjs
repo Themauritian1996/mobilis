@@ -42,6 +42,7 @@ const server = https.createServer({ key: fs.readFileSync(keyf), cert: fs.readFil
   };
   if (u.origin === OLD) return send(path.join(ROOT, 'tools/ancienne-adresse', u.pathname.endsWith('/') ? u.pathname + 'index.html' : u.pathname));
   if (u.origin !== NEW) { rs.writeHead(502); return rs.end(); }
+  if (u.pathname === '/Mobilis.apk') { rs.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive' }); return rs.end('APK'); }
   if (u.pathname === '/index.html') { rs.writeHead(308, { location: '/' }); return rs.end(); }
   send(path.join(DIST, u.pathname === '/' ? 'index.html' : u.pathname), { 'Content-Security-Policy': csp });
 });
@@ -72,7 +73,7 @@ const data = JSON.stringify({ profile: { name: 'Test' }, sessions: [{ id: 's1', 
 await c2.evaluate(async (d) => {
   localStorage.setItem('mobilis.data.local', d);
   localStorage.setItem('autre-site', 'x');
-  await new Promise((res) => { const r = indexedDB.open('mobilis-v2', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => { const t = r.result.transaction('kv', 'readwrite'); t.objectStore('kv').put('{"a":1}', 'mobilis.v2.local.x'); t.oncomplete = () => { r.result.close(); res(); }; }; });
+  await new Promise((res) => { const r = indexedDB.open('mobilis-v2', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => { const t = r.result.transaction('kv', 'readwrite'); t.objectStore('kv').put('{"f":1,"col":"assessments","doc":{"id":"x"}}', 'mobilis.v2.local.assessments.x'); t.oncomplete = () => { r.result.close(); res(); }; }; });
 }, data);
 const transfer = async () => {
   await c2.goto(`${OLD}/mobilis/`);
@@ -89,17 +90,21 @@ const probe = await ctx.newPage();
 await probe.goto(`${NEW}/transfert.html`);
 const got = await probe.evaluate(async () => ({
   data: localStorage.getItem('mobilis.data.local'), other: localStorage.getItem('autre-site'),
-  rec: await new Promise((res) => { const r = indexedDB.open('mobilis-v2', 1); r.onsuccess = () => { const g = r.result.transaction('kv').objectStore('kv').get('mobilis.v2.local.x'); g.onsuccess = () => res(g.result); }; }),
+  rec: await new Promise((res) => { const r = indexedDB.open('mobilis-v2', 1); r.onsuccess = () => { const g = r.result.transaction('kv').objectStore('kv').get('mobilis.v2.local.assessments.x'); g.onsuccess = () => res(g.result); }; }),
 }));
 assert.equal(JSON.parse(got.data).sessions[0].id, 's1', 'séance transférée');
 assert.equal(got.other, null, 'données étrangères non transférées');
-assert.equal(got.rec, '{"a":1}', 'dossier clinique transféré');
+assert.equal(got.rec, '{"f":1,"col":"assessments","doc":{"id":"x"}}', 'dossier clinique transféré');
 // 1d. données déjà présentes à la nouvelle adresse : refus, rien n'est remplacé
 await t1.pop.close();
 await c2.goto(`${OLD}/mobilis/sw.js`);
 await c2.evaluate(() => { localStorage.removeItem('mobilis.moved'); localStorage.setItem('mobilis.data.local', '{"profile":{"name":"Autre"}}'); });
 const t2 = await transfer();
 assert.match(t2.text, /impossible/);
+const [dl] = await Promise.all([c2.waitForEvent('download'), c2.click('#save')]);
+const file = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
+assert.equal(file.app, 'mobilis-backup');
+assert.deepEqual(file.records.docs, [{ col: 'assessments', doc: { id: 'x' } }], 'dossiers cliniques dans la copie de sauvegarde');
 assert.equal(await probe.evaluate(() => JSON.parse(localStorage.getItem('mobilis.data.local')).sessions[0].id), 's1');
 
 // 2. hors ligne derrière la redirection de /index.html
@@ -108,6 +113,8 @@ await page.evaluate(() => navigator.serviceWorker.ready.then(() => 1));
 await page.waitForTimeout(500);
 const red = await page.evaluate(async () => { const r = await caches.match(new URL('index.html', location.href).href); return r && { ok: r.ok, redirected: r.redirected }; });
 assert.deepEqual(red, { ok: true, redirected: false }, 'copie hors ligne utilisable pour une navigation');
+await page.reload(); // page contrôlée par le service worker
+assert.equal(await page.evaluate(async () => { await (await fetch('/Mobilis.apk')).text(); await new Promise((r) => setTimeout(r, 300)); return !!(await caches.match('/Mobilis.apk')); }), false, 'APK jamais gardé en cache');
 server.closeAllConnections();
 await new Promise((r) => { server.close(r); server.closeAllConnections(); }); // plus de réseau
 const off = await ctx.newPage();

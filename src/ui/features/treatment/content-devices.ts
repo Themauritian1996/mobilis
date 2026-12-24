@@ -1,5 +1,5 @@
 /** Aides techniques : [fr, en, es, pt, ar, zh]. Le français est la clé (domains/treatment/devices.ts et data/). */
-import type { Row } from './content.ts';
+import type { Row } from './content-row.ts';
 
 export const CONTENT_DEVICES: readonly Row[] = [
   // Noms
