@@ -4,6 +4,7 @@
 // Le chargement de jsPDF est injecté (voir src/ui/compat/reportpdf.ts) : le domaine ne touche ni au DOM ni au système de fichiers.
 import type { Localized } from '../../core/i18n/engine.ts';
 import type { ReportData, ReportLogItem, ReportName } from './types.ts';
+import { mcidState } from './follow-up.ts';
 
 // ---------- Langue ----------
 export const pdfLang = (l: unknown): 'fr' | 'en' => (l === 'fr' ? 'fr' : 'en');
@@ -26,6 +27,7 @@ const L = {
     plannedDays: 'jours prévus réalisés',
     ofN: 'sur',
     sessionsIn: 'séances sur la période',
+    sessionIn1: 'séance sur la période',
     last7: '7 derniers jours',
     perWeek: 'par semaine',
     patientReport: 'Rapport du patient',
@@ -89,6 +91,8 @@ const L = {
     sets: 'séries',
     reps: 'rép.',
     full: 'complètes',
+    full1: 'complète',
+    partial1: 'partielle',
     partial: 'partielles',
     logCap: 'Journal limité aux {n} séances les plus récentes de la période.',
     exCount: 'Exercices',
@@ -120,6 +124,7 @@ const L = {
     plannedDays: 'planned days completed',
     ofN: 'of',
     sessionsIn: 'sessions in the period',
+    sessionIn1: 'session in the period',
     last7: 'last 7 days',
     perWeek: 'per week',
     patientReport: 'Patient report',
@@ -183,6 +188,8 @@ const L = {
     sets: 'sets',
     reps: 'reps',
     full: 'full',
+    full1: 'full',
+    partial1: 'partial',
     partial: 'partial',
     logCap: 'Log limited to the {n} most recent sessions of the period.',
     exCount: 'Exercises',
@@ -659,10 +666,10 @@ export async function renderPdfDetailedWith(
   if (nn(ad.planned) && data.source === 'summary') {
     para(`${ad.done ?? 0} ${T.ofN} ${ad.planned} ${T.perWeek} (${T.last7}).`);
   } else if (nn(ad.planned)) {
-    if (!((ad.planned as number) > 0)) para(`${T.noPlanned}. ${data.sessionsCount ?? 0} ${T.sessionsIn}.`);
+    if (!((ad.planned as number) > 0)) para(`${T.noPlanned}. ${data.sessionsCount ?? 0} ${data.sessionsCount === 1 ? T.sessionIn1 : T.sessionsIn}.`);
     else
       para(
-        `${ad.done ?? 0} ${T.ofN} ${ad.planned} ${T.plannedDays}${Number.isFinite(ad.pct) ? ` (${ad.pct} %)` : ''}. ${data.sessionsCount ?? 0} ${T.sessionsIn}.`,
+        `${ad.done ?? 0} ${T.ofN} ${ad.planned} ${T.plannedDays}${Number.isFinite(ad.pct) ? ` (${ad.pct} %)` : ''}. ${data.sessionsCount ?? 0} ${data.sessionsCount === 1 ? T.sessionIn1 : T.sessionsIn}.`,
       );
   } else para(T.nothing, { c: C.grey });
 
@@ -708,7 +715,7 @@ export async function renderPdfDetailedWith(
         { label: T.trend, w: 24 },
       ],
       data.exercises.map((e) => [
-        name(e.name),
+        name(e.name) + sideSuffix(e.side),
         nn(e.levelStart) && e.levelStart !== e.level ? `${e.levelStart} > ${e.level}/5` : `${e.level ?? '–'}/5`,
         nn(e.sessions) ? String(e.sessions) : '–',
         nn(e.difficulty) ? `${num(e.difficulty)}/5` : '–',
@@ -808,7 +815,7 @@ export async function renderPdfDetailedWith(
         nn(p.baseline) ? num(p.baseline) : '–',
         nn(p.last) ? num(p.last) : '–',
         nn(p.delta) ? signed(p.delta) : '–',
-        p.mcidReached ? T.yes : p.mcid ? T.no : '–',
+        { yes: T.yes, no: T.no, unknown: '–' }[mcidState(p)],
       ]),
     );
     para(T.mcidNote, { size: 8, c: C.grey });
@@ -856,12 +863,15 @@ export async function renderPdfDetailedWith(
       );
     }
   }
+  function sideSuffix(s: ReportLogItem['side']): string {
+    return s ? ` (${s === 'L' ? T.L : s === 'R' ? T.R : T.bothSides})` : '';
+  }
   function logLine(i: ReportLogItem): string {
     const parts = [`${i.sets} ${i.sets === 1 ? T.set1 : T.sets}`];
     if (i.reps)
-      parts.push(`${i.reps} ${T.reps}${i.partial ? ` (${i.full} ${T.full}, ${i.partial} ${T.partial})` : ''}`);
+      parts.push(`${i.reps} ${T.reps}${i.partial ? ` (${i.full} ${i.full === 1 ? T.full1 : T.full}, ${i.partial} ${i.partial === 1 ? T.partial1 : T.partial})` : ''}`);
     else if (i.holdSec) parts.push(`${Math.round(i.holdSec)} s`);
-    return `${name(i.name)} : ${parts.join(', ')}`;
+    return `${name(i.name)}${sideSuffix(i.side)} : ${parts.join(', ')}`;
   }
 
   // ===== Pieds de page + numéros =====

@@ -4,6 +4,7 @@
 import type { Localized } from '../../core/i18n/engine.ts';
 import * as P from '../rehab/program.ts';
 import { dayAfter } from './rom.ts';
+import { workedSide } from './follow-up.ts';
 import type { JournalEntry, Profile, Session } from '../rehab/types.ts';
 import {
   EXERCISES,
@@ -194,6 +195,7 @@ export function buildReportData(
       return {
         id,
         name: nameOfEx(id),
+        side: workedSide(its),
         level,
         levelStart: its.length ? (firstIt?.level ?? null) : null,
         sessions: its.length,
@@ -276,6 +278,7 @@ export function buildReportData(
       return {
         id: i.id,
         name: nameOfEx(i.id),
+        side: workedSide([i]),
         sets: sets.length,
         reps: sum('reps'),
         full: sum('full'),

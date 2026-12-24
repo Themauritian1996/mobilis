@@ -138,3 +138,56 @@ describe('rapport PDF (jsPDF simulé)', () => {
     expect(texts).toContain('Follow-up report');
   });
 });
+
+describe('rapport PDF : côté, accords et DMCI', () => {
+  const texts = async (d: ReportData): Promise<string> => {
+    const f = fakeDoc();
+    await renderPdfDetailedWith(vi.fn() as never, d, 'fr', {
+      jsPDF: vi.fn(function () {
+        return f.doc;
+      }) as never,
+    });
+    return f.texts.flat().join('\n');
+  };
+
+  it('côté travaillé, singuliers et « – » avec une seule mesure', async () => {
+    const out = await texts({
+      ...data,
+      sessionsCount: 1,
+      exercises: [{ ...data.exercises[0]!, side: 'L' }],
+      prom: [{ id: 'q', name: 'Q', n: 1, baseline: 5, last: 5, mcid: 2, mcidReached: false }],
+      log: [
+        {
+          ts: data.period.to,
+          pain: null,
+          items: [
+            {
+              id: 'x',
+              name: 'Pendule',
+              side: 'both',
+              sets: 1,
+              reps: 2,
+              full: 1,
+              partial: 1,
+              holdSec: 0,
+              pain: null,
+              difficulty: null,
+            },
+          ],
+        },
+      ],
+    });
+    expect(out).toContain('Pendule (G)');
+    expect(out).toContain('Pendule (G / D) : 1 série, 2 rép. (1 complète, 1 partielle)');
+    expect(out).toContain('1 séance sur la période');
+    expect(out).not.toMatch(/^Non$/m);
+  });
+
+  it('« Non » à partir de deux mesures', async () => {
+    const out = await texts({
+      ...data,
+      prom: [{ id: 'q', name: 'Q', n: 2, baseline: 5, last: 5, mcid: 2, mcidReached: false }],
+    });
+    expect(out).toMatch(/^Non$/m);
+  });
+});
