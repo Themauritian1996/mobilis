@@ -15,6 +15,7 @@
  * L'échelle de douleur (EVA/ENS 0–10) est encodée `kind: 'pain', metricId: 'pain_nrs'`. L'ancien encodage
  * `kind: 'prom', metricId: 'pain_nrs'` (études déjà enregistrées) reste lu partout via `isPainMeasure`.
  */
+import { TESTS } from '../outcomes/data/romtests.ts';
 import type { MeasureDefinition, Side } from '../../core/types/clinical.ts';
 import type { CustomAngleDefinition, PerryPhaseId } from '../gait/index.ts';
 
@@ -167,7 +168,7 @@ export function measureUnit(m: MeasureDefinition): string {
     case 'custom_angle':
       return '°';
     case 'rom':
-      return '°';
+      return TESTS[m.metricId ?? '']?.unit ?? '°'; // flexion lombaire : % (pas des degrés)
     case 'pain':
       return '/10';
     case 'prom':
