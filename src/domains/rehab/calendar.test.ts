@@ -48,3 +48,21 @@ describe('calendar (rappels et rendez-vous)', () => {
     expect(appt?.body).toContain('14:00');
   });
 });
+
+describe('changement d’heure', () => {
+  it('le rappel du lendemain reste à l’heure choisie', () => {
+    const tz = process.env['TZ'];
+    process.env['TZ'] = 'America/Toronto';
+    try {
+      // Nuits du 31 octobre 2026 (retour à l'heure normale) et du 13 mars 2027 (heure d'été)
+      expect(new Date(2026, 9, 31).getTimezoneOffset()).not.toBe(new Date(2026, 10, 2).getTimezoneOffset());
+      for (const now of [new Date(2026, 9, 31, 19), new Date(2027, 2, 13, 19)]) {
+        const at = nextReminderAt('18:00', now);
+        expect([at.getDate(), at.getHours()]).toEqual([now.getDate() === 31 ? 1 : 14, 18]);
+      }
+    } finally {
+      if (tz === undefined) delete process.env['TZ'];
+      else process.env['TZ'] = tz;
+    }
+  });
+});

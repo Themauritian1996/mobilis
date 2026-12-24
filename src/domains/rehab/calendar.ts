@@ -6,8 +6,6 @@ import { t } from '../../../www/js/i18n.js';
 import * as P from '../../../www/js/program.js';
 import * as store from '../../../www/js/store.js';
 
-const DAY = 86400000;
-
 /** Profil : champs lus par les rendez-vous et les rappels. */
 export interface ReminderProfile {
   appointments?: Appointment[] | undefined;
@@ -53,9 +51,8 @@ const hm = (time: string | undefined): [number, number] => {
 /** Prochain rappel du navigateur : aujourd'hui à l'heure choisie, sinon demain (au moins 1 s plus tard). */
 export function nextReminderAt(time: string | undefined, now: Date): Date {
   const [h, m] = hm(time);
-  let at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);
-  if (at.getTime() <= now.getTime() + 1000) at = new Date(at.getTime() + DAY);
-  return at;
+  const at = (days: number): Date => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, h, m);
+  return at(0).getTime() <= now.getTime() + 1000 ? at(1) : at(0); // jour suivant, pas « + 24 h » (changement d'heure)
 }
 
 /**
