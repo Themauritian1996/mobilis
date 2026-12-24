@@ -25,6 +25,12 @@ export function todayIso(now: Date = new Date()): IsoDate {
   return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}` as IsoDate;
 }
 
+/** Jour LOCAL d'une date/heure ISO (UTC) : une mesure du soir à Montréal porte déjà la date du lendemain en UTC. */
+export function localDay(iso: string): IsoDate {
+  const d = new Date(iso);
+  return iso.length <= 10 || Number.isNaN(d.getTime()) ? (iso.slice(0, 10) as IsoDate) : todayIso(d);
+}
+
 export const addDays = (d: string, n: number): IsoDate => formatIsoDate(parseIsoDate(d) + n * DAY);
 export const daysBetween = (a: string, b: string): number => Math.round((parseIsoDate(b) - parseIsoDate(a)) / DAY);
 

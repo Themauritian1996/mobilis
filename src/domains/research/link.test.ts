@@ -18,6 +18,8 @@ import { templateById } from './templates.ts';
 import { memoryDb, metricAssessment } from './testing/fixtures.ts';
 import { buildStudyData, summarizeStudy } from './aggregate.ts';
 
+process.env['TZ'] = 'America/Toronto';
+
 const ctx = (iso = '2026-01-01T12:00:00.000Z'): RepoContext => {
   let n = 0;
   return { uid: 'clin', now: () => new Date(iso), newId: (p) => `${p}${++n}` };
@@ -95,6 +97,30 @@ describe('rattachement par date et par type', () => {
     });
     expect(again.created).toEqual([]);
     expect(again.changed).toBe(false);
+  });
+});
+
+describe('mesure faite le soir (heure locale)', () => {
+  it('marche faite à 21 h le dernier jour de la fenêtre : reliée le soir même', async () => {
+    const fu = await createFollowUp(memoryDb(), ctx(), {
+      patientId: 'u1',
+      setBy: 'patient',
+      anchorDate: '2026-01-01' as IsoDate,
+      measures: [{ id: 'speed', kind: 'gait_metric_at_phase', label: 'Vitesse', metricId: 'gait_speed' }],
+      timepoints: [{ id: 'w2', label: 'T+2 sem', offsetDays: 14 }],
+    });
+    // 17 janvier 21 h à Montréal = 18 janvier 02 h UTC
+    const gait = metricAssessment('g1', 'u1', '2026-01-18T02:00:00.000Z', [{ metricId: 'gait_speed', value: 1.1 }], {
+      kind: 'gait',
+    });
+    const r = reconcileFollowUp({
+      followUp: fu,
+      assessments: [gait],
+      today: '2026-01-17',
+      ownerUid: 'u1',
+      nowIso: '2026-01-18T02:05:00.000Z' as never,
+    });
+    expect(r.done).toEqual({ w2: ['g1'] });
   });
 });
 

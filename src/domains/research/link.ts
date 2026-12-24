@@ -21,7 +21,7 @@ import type {
 import { STUDY_CONDITION_KEY } from '../../core/types/clinical.ts';
 import type { IsoDateTime } from '../../core/types/common.ts';
 import { fromGaitSide, isGaitMeasure, isPainMeasure, measureUnit, PAIN_METRIC_ID, toGaitSide } from './measures.ts';
-import { followUpSchedule, todayIso, type ScheduleItem } from './schedule.ts';
+import { followUpSchedule, localDay, todayIso, type ScheduleItem } from './schedule.ts';
 import { provides } from './values.ts';
 
 export interface PromLogRow {
@@ -147,7 +147,7 @@ export function reconcileFollowUp(input: ReconcileInput): ReconcileResult {
     // Marche : évaluation existante dans la fenêtre qui fournit la mesure.
     for (const a of input.assessments) {
       if (a.patientId !== fu.patientId || (a.kind !== 'gait' && a.kind !== 'prosthetic_gait')) continue;
-      if (!inWindow(it, a.performedAt.slice(0, 10), input.today)) continue;
+      if (!inWindow(it, localDay(a.performedAt), input.today)) continue;
       if (fu.measures.some((m) => pending.has(m.id) && isGaitMeasure(m) && provides(m, a))) {
         add(tp, a.id);
         for (const m of fu.measures) if (provides(m, a)) pending.delete(m.id);
