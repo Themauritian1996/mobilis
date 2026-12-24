@@ -30,6 +30,7 @@ import {
   type Profile,
   type SessionRecord,
 } from '../app-state.ts';
+import { moveTs } from '../../domains/rehab/longterm.ts';
 import type { LogEntry } from '../../domains/rehab/types.ts';
 import { esc } from '../components/html.ts';
 import { icon } from '../components/icons.ts';
@@ -86,8 +87,6 @@ const romVal = (r: RomRow): string => {
   return Number.isFinite(r.deg) ? `${Math.round(r.deg)}${T && T.unit === '%' ? ' %' : '°'}` : '–';
 };
 const dayKey = (ts: number): string => P.todayKey(ts);
-// Garde l'heure d'origine si le jour n'a pas changé ; sinon midi du nouveau jour
-const withDay = (ts: number, day: string): number => (dayKey(ts) === day ? ts : new Date(day + 'T12:00').getTime());
 const exName = (id: string): string => {
   const ex = EXERCISES[id];
   return ex ? tr(ex.name) : id;
@@ -324,7 +323,11 @@ function editRomSheet(r: RomRow | undefined): void {
     if (err) return toast(err, 4000);
     bg.remove();
     await updateProfile({
-      romLog: patchByTs((profile() as HistProfile).romLog, r.ts, { deg: v, ts: withDay(r.ts, day), edited: true }),
+      romLog: patchByTs((profile() as HistProfile).romLog, r.ts, {
+        deg: v,
+        ts: moveTs((profile() as HistProfile).romLog, r.ts, day),
+        edited: true,
+      }),
     });
     await refresh();
     toast(t('saved'));
@@ -344,7 +347,10 @@ function editPromSheet(r: PromRow | undefined): void {
     if (err) return toast(err, 4000);
     bg.remove();
     await updateProfile({
-      promLog: patchByTs((profile() as HistProfile).promLog, r.ts, { ts: withDay(r.ts, day), edited: true }),
+      promLog: patchByTs((profile() as HistProfile).promLog, r.ts, {
+        ts: moveTs((profile() as HistProfile).promLog, r.ts, day),
+        edited: true,
+      }),
     });
     await refresh();
     toast(t('saved'));
@@ -401,8 +407,8 @@ export function pastSessionSheet(defaultDay?: string, onDone?: () => unknown): v
       items: picked.map((x) => ({
         id: x.id,
         level: x.level,
-        sets: x.dose.sets,
-        reps: x.dose.type === 'hold' ? 0 : x.dose.reps,
+        sets: x.dose.type === 'hold' ? x.dose.sets * (x.dose.reps || 1) : x.dose.sets,
+        ...(x.dose.type === 'hold' ? { hold: x.dose.hold } : { reps: x.dose.reps }),
         pain,
         note,
       })),
