@@ -13,7 +13,7 @@ import {
 import { icon } from '../../components/icons.ts';
 import { toast } from '../../components/toast.ts';
 import { draftProblem, mountProtocolEditor, type ProtocolDraft } from './editor.ts';
-import { banner, bi, ctx, db, ensureCss, errMsg, esc, newId, t, today, topbar } from './shared.ts';
+import { banner, bi, ctx, db, ensureCss, errMsg, esc, newId, t, today, topbar, tx } from './shared.ts';
 
 export async function viewStudies(root: HTMLElement): Promise<void> {
   ensureCss();
@@ -34,7 +34,7 @@ export async function viewStudies(root: HTMLElement): Promise<void> {
       ? studies
           .map(
             (s) =>
-              `<article class="card rs-study"><div class="row between"><div class="grow"><h3>${esc(s.name)}</h3><small class="muted">${esc(t('rs_nPatients', { n: s.patientIds.length }))} · ${esc(t('rs_nMeasures', { n: s.measures.length }))} · ${s.timepoints.map((x) => esc(x.label)).join(', ')}</small></div></div>
+              `<article class="card rs-study"><div class="row between"><div class="grow"><h3>${esc(tx(s.name))}</h3><small class="muted">${esc(t('rs_nPatients', { n: s.patientIds.length }))} · ${esc(t('rs_nMeasures', { n: s.measures.length }))} · ${s.timepoints.map((x) => esc(tx(x.label))).join(', ')}</small></div></div>
               <div class="row wrap rs-mt"><button class="btn sm" data-go="#/etude/${esc(s.id)}">${icon('chart', 16)} ${esc(t('rs_open'))}</button><button class="btn sm ghost" data-go="#/recherche/edit/${esc(s.id)}">${esc(t('rs_edit'))}</button></div></article>`,
           )
           .join('')
