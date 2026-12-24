@@ -1166,5 +1166,14 @@
 "voiceTest_noAi": "已跳过 AI 测试：AI 教练未开启（见上方原因）。",
 "voiceTest_aiFail": "AI 教练没有回应（密钥、网络或额度）。",
 "voiceTest_aiOk": "AI 教练：已收到回复并朗读。",
-"voiceTestPrompt": "为康复患者说一句非常简短的鼓励的话。"
+"voiceTestPrompt": "为康复患者说一句非常简短的鼓励的话。",
+"histDifficulty": "难度（1 至 5）",
+"histClamped": "已保存。超出量表的数值已调整为上限或下限（疼痛 0 至 10，难度 1 至 5）。",
+"histPainEmpty": "请输入 0 至 10 的疼痛值。如需移除，请使用“删除”。",
+"histPainClearAsk": "要清除已记录的疼痛值吗？",
+"histPainClearD": "该栏为空：此动作的疼痛将不再计入。",
+"histPainClearOk": "清除",
+"sessionsMonth_one": "本月训练次数",
+"calSets_one": "组",
+"liveNoImage": "实时教练仅使用测得的角度：不会发送任何画面。"
 }

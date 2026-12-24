@@ -744,3 +744,7 @@ input[type="range"] { width: 100%; min-height: 44px; }
 .coach-badge.off { border-color: #ff6b6b; }
 .coach-badge a { color: #fff; text-decoration: underline; min-height: 44px; display: inline-flex; align-items: center; margin-block: -8px; }
 .stage > .coach-badge { position: absolute; z-index: 4; top: 64px; inset-inline-start: 12px; }
+
+/* Actions d'un jour du calendrier : pas collées au bord de la carte */
+.cal-actions { gap: 8px; padding: 10px 14px; margin-top: 4px; }
+.switch:disabled { opacity: .45; cursor: not-allowed; }

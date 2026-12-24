@@ -1,6 +1,7 @@
 // Rapport texte du patient (copier / partager / PDF) et écran « Ajuster mon programme » (reprise de www/js/app.js).
 import { t, locale } from '../../../www/js/i18n.js';
-import { tr } from '../components/l10n.ts';
+import { fmtNum, tr } from '../components/l10n.ts';
+import { sideKey, workedSide } from '../../domains/outcomes/follow-up.ts';
 import * as store from '../../../www/js/store.js';
 import * as P from '../../../www/js/program.js';
 import { state, go, sessions, syncProgress, navRole } from '../app-state.ts';
@@ -33,19 +34,39 @@ export function reportText(prof: ProfileView): string {
   const s: ProgressSummary = P.progressSummary(prof, sessions());
   const c = t('colon');
   const items: { id: string; level: number; dose: Dose; kept?: boolean }[] = P.todaysProgram(prof);
+  // Côté travaillé : sur les mêmes 7 jours calendaires que les chiffres du rapport
+  const since = new Date();
+  since.setHours(0, 0, 0, 0);
+  since.setDate(since.getDate() - 6);
+  const recent = sessions()
+    .filter((x) => (x.date ?? 0) >= since.getTime())
+    .flatMap((x) => (x.items ?? []) as { id: string }[]);
+  const side = (id: string): string => {
+    const w = workedSide(recent.filter((i) => i.id === id));
+    return w ? ` · ${t(sideKey(w))}` : '';
+  };
+  const noteSide = (date: number, ex: string): string => {
+    const w = workedSide(
+      sessions()
+        .flatMap((x) => ((x.items ?? []) as { id: string; ts?: number }[]).map((i) => ({ i, at: i.ts || x.date })))
+        .filter((x) => x.i.id === ex && x.at === date)
+        .map((x) => x.i),
+    );
+    return w ? ` · ${t(sideKey(w))}` : '';
+  };
   return [
     `Mobilis — ${t('rptTitle')} (${new Date().toLocaleDateString(locale())})`,
     `${t('rptPatient')}${c} ${prof.name}`,
     `${t('rptCondition')}${c} ${medName(prof.pathology as string)} (${layName(prof.pathology as string)})`,
     `${t('rptWeek')} ${s.week} · ${t('phase')} ${s.phase}${s.flare ? ' · ' + t('rptFlare') : ''}`,
     `${t('rptSessions')}${c} ${s.sessions7}/${s.planned}`,
-    `${t('rptPain')}${c} ${s.pain7 ?? '–'}/10`,
+    `${t('rptPain')}${c} ${isNil(s.pain7) ? '–' : fmtNum(s.pain7)}/10`,
     `${t('rptQuality')}${c} ${!isNil(s.quality7) ? s.quality7 + ' %' : '–'}`,
     '',
     t('rptExercises'),
     ...items.map(
       (x) =>
-        `- ${tr(EXERCISES[x.id]?.name)}${c} ${x.level}/5 (${doseText(x.dose)})${x.kept ? ' · ' + t('sessCustomKept').toLowerCase() : ''}`,
+        `- ${tr(EXERCISES[x.id]?.name)}${side(x.id)}${c} ${x.level}/5 (${doseText(x.dose)})${x.kept ? ' · ' + t('sessCustomKept').toLowerCase() : ''}`,
     ),
     ...(s.notes.length
       ? [
@@ -53,7 +74,7 @@ export function reportText(prof: ProfileView): string {
           t('rptComments'),
           ...s.notes.map(
             (n) =>
-              `- ${new Date(n.date).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })} · ${tr(EXERCISES[n.ex]?.name)}${!isNil(n.pain) ? ' · ' + n.pain + '/10' : ''}${c} « ${n.text} »`,
+              `- ${new Date(n.date).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })} · ${tr(EXERCISES[n.ex]?.name)}${noteSide(n.date, n.ex)}${!isNil(n.pain) ? ' · ' + fmtNum(n.pain) + '/10' : ''}${c} « ${n.text} »`,
           ),
         ]
       : []),

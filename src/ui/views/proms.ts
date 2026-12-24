@@ -3,7 +3,7 @@
 // Licences : le texte des questionnaires protégés est importé par le clinicien (JSON) et gardé dans les réglages de l'appareil
 // (store.settings().promLicenses = { instrumentId: { items:[{fr,en}], options:[{fr,en}]|null, importedAt } }) ; jamais dans le code ni dans la prescription.
 import { t, locale } from '../../../www/js/i18n.js';
-import { tr } from '../components/l10n.ts';
+import { tr, fmtNum } from '../components/l10n.ts';
 import * as store from '../../../www/js/store.js';
 import * as M from '../../../www/js/data/proms.js';
 import { profile, updateProfile, syncProgress, type Profile } from '../app-state.ts';
@@ -96,8 +96,7 @@ interface PromSummaryRow {
   series?: [number, number][];
 }
 
-const num = (x: number | null | undefined): string =>
-  isNil(x) ? '–' : new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 }).format(x);
+const num = (x: number | null | undefined): string => (isNil(x) ? '–' : fmtNum(x));
 const licenses = (): Record<string, unknown> => {
   try {
     return (store.settings()['promLicenses'] as Record<string, unknown> | undefined) || {};

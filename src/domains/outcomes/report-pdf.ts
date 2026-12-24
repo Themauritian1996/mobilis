@@ -666,7 +666,8 @@ export async function renderPdfDetailedWith(
   if (nn(ad.planned) && data.source === 'summary') {
     para(`${ad.done ?? 0} ${T.ofN} ${ad.planned} ${T.perWeek} (${T.last7}).`);
   } else if (nn(ad.planned)) {
-    if (!((ad.planned as number) > 0)) para(`${T.noPlanned}. ${data.sessionsCount ?? 0} ${data.sessionsCount === 1 ? T.sessionIn1 : T.sessionsIn}.`);
+    if (!((ad.planned as number) > 0))
+      para(`${T.noPlanned}. ${data.sessionsCount ?? 0} ${data.sessionsCount === 1 ? T.sessionIn1 : T.sessionsIn}.`);
     else
       para(
         `${ad.done ?? 0} ${T.ofN} ${ad.planned} ${T.plannedDays}${Number.isFinite(ad.pct) ? ` (${ad.pct} %)` : ''}. ${data.sessionsCount ?? 0} ${data.sessionsCount === 1 ? T.sessionIn1 : T.sessionsIn}.`,
@@ -869,7 +870,9 @@ export async function renderPdfDetailedWith(
   function logLine(i: ReportLogItem): string {
     const parts = [`${i.sets} ${i.sets === 1 ? T.set1 : T.sets}`];
     if (i.reps)
-      parts.push(`${i.reps} ${T.reps}${i.partial ? ` (${i.full} ${i.full === 1 ? T.full1 : T.full}, ${i.partial} ${i.partial === 1 ? T.partial1 : T.partial})` : ''}`);
+      parts.push(
+        `${i.reps} ${T.reps}${i.partial ? ` (${i.full} ${i.full === 1 ? T.full1 : T.full}, ${i.partial} ${i.partial === 1 ? T.partial1 : T.partial})` : ''}`,
+      );
     else if (i.holdSec) parts.push(`${Math.round(i.holdSec)} s`);
     return `${name(i.name)}${sideSuffix(i.side)} : ${parts.join(', ')}`;
   }
