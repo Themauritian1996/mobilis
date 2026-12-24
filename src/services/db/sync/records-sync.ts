@@ -14,6 +14,7 @@ import type { Unsubscribe } from '../../../core/events.ts';
 import type { CollectionMap, CollectionName, Patient } from '../../../core/types/clinical.ts';
 import { isNetworkError } from '../errors.ts';
 import { RECORD_COLLECTIONS, migrateRecord } from '../local/record-schemas.ts';
+import type { BackupRecord } from '../local/records-backup.ts';
 import type { LocalRecordsStore, StoredEntry } from '../local/records-store.ts';
 import { match } from '../memory/index.ts';
 import type { DatabasePort, WhereClause } from '../port.ts';
@@ -68,6 +69,10 @@ export interface SyncedRecords {
   dismissPatient(patientId: string): Promise<void>;
   /** Supprime les données v2 de ce compte : appareil, et en ligne si `remote` (erreur réseau → rien n'est effacé). */
   eraseAll(opts: { remote: boolean }): Promise<{ removedOnline: number }>;
+  /** Sauvegarde : documents du compte, bruts (ni ceux partagés par d'autres, ni ceux supprimés). */
+  exportOwn(): Promise<BackupRecord[]>;
+  /** Restauration : ajoute, ou remplace un document strictement plus ancien ; jamais un document supprimé ou partagé. */
+  restoreOwn(docs: readonly BackupRecord[]): Promise<{ restored: number; kept: number; failed: number }>;
   dispose(): void;
 }
 
@@ -344,6 +349,40 @@ export function createSyncedRecords(o: SyncedRecordsOptions): SyncedRecords {
       }
       await store.eraseAll();
       return { removedOnline };
+    },
+    async exportOwn() {
+      await store.ready();
+      return RECORD_COLLECTIONS.flatMap((col) => visibleOwn(col).map((e) => ({ col, doc: e.doc })));
+    },
+    async restoreOwn(docs) {
+      await store.ready();
+      const r = { restored: 0, kept: 0, failed: 0 };
+      for (const { col, doc } of docs) {
+        const id = String(doc['id']);
+        const prev = store.getOwn(col, id);
+        const older = !!prev && String(prev.doc['updatedAt'] ?? '') < String(doc['updatedAt'] ?? '');
+        if (prev?.deleted || (prev && !older) || (!prev && findForeign(col, id))) {
+          r.kept++;
+          continue;
+        }
+        try {
+          await store.putOwn({
+            f: 1,
+            col,
+            doc: { ...doc, id, ownerUid: uid },
+            dirty: true,
+            ...(prev?.synced ? { synced: true } : {}),
+            ...(prev?.sharedWith ? { sharedWith: prev.sharedWith } : {}),
+          });
+          r.restored++;
+          notify(col, id);
+        } catch (e) {
+          console.warn('document non restauré', col, e);
+          r.failed++;
+        }
+      }
+      if (r.restored) schedule();
+      return r;
     },
     dispose() {
       disposed = true;

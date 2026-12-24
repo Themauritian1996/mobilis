@@ -3,6 +3,8 @@ import { firebaseEnabled } from '../../../www/js/config.js';
 import { t } from '../../../www/js/i18n.js';
 import * as store from '../../../www/js/store.js';
 import { state, render } from '../app-state.ts';
+import { importBackup } from '../../services/db/backup.ts';
+import { backupToast } from '../components/backup-toast.ts';
 import { icon } from '../components/icons.ts';
 import { toast } from '../components/toast.ts';
 import { mountFigs } from '../components/figures.ts';
@@ -68,8 +70,8 @@ export function viewAuth(): void {
     void store.signInLocal(async (u) => {
       state.user = u;
       try {
-        await store.importData(await f.text(), { replaceProfile: true });
-        toast(t('bkRestored'));
+        const r = await importBackup(await f.text(), { replaceProfile: true });
+        toast(backupToast(r), 6000);
       } catch {
         toast(t('bkBad'));
       }

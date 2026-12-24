@@ -545,6 +545,28 @@ export async function duplicateRx(rx: Rx, suffix = '') {
   void [code, localId, packed, version, created, updated, by, archived, patients];
   return saveRx({ ...rest, label: ((rx.label || '') + suffix).trim(), version: 0, created: null });
 }
+/** Sauvegarde : programmes gardés sur l'appareil, sans accès IA (clé, jeton) ni lien, qui le contient. */
+export const exportLocalRx = (): LocalRx[] =>
+  localRxList().map(({ ai, packed, ...rx }) => {
+    void [ai, packed];
+    return rx;
+  });
+/** Restauration : ajoute les programmes absents ou plus récents, et refait leur lien. */
+export function importLocalRx(raw: unknown): number {
+  if (!Array.isArray(raw)) return 0;
+  const cur = new Map(localRxList().map((x) => [x.localId, x]));
+  let n = 0;
+  for (const x of raw as (LocalRx | null)[]) {
+    if (!x || typeof x !== 'object' || typeof x.localId !== 'string' || !Array.isArray(x['ids'])) continue;
+    const prev = cur.get(x.localId);
+    if (prev && (Number(prev['updated']) || 0) >= (Number(x['updated']) || 0)) continue;
+    const rx: LocalRx = { ...x, ai: null };
+    cur.set(x.localId, { ...rx, packed: '~' + b64e({ ...rx, localId: undefined, packed: undefined }) });
+    n++;
+  }
+  if (n) writeLocalRx([...cur.values()].sort((a, b) => (Number(b['updated']) || 0) - (Number(a['updated']) || 0)));
+  return n;
+}
 export const getLocalRx = (id: string): LocalRx | null => localRxList().find((x) => x.localId === id) || null;
 export async function listMyRx(): Promise<CloudDoc[]> {
   if (!isCloud()) return localRxList().map((x) => ({ ...x, patients: [] }));

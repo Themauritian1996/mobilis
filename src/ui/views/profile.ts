@@ -21,6 +21,8 @@ import { applyTheme } from '../components/nav.ts';
 import { langPicker } from '../components/design.ts';
 import { confirmSheet } from '../components/sheet.ts';
 import { saveFile } from '../components/files.ts';
+import { exportBackup, importBackup } from '../../services/db/backup.ts';
+import { backupToast } from '../components/backup-toast.ts';
 import { layName } from './onboarding.ts';
 import { $app, askImageConsent, bindTrialBar, patchProfile, prof as profOf, trialBar } from './shared.ts';
 import { navRole } from '../app-state.ts';
@@ -110,7 +112,7 @@ export function viewProfile(): void {
     <h2>${t('mode')}</h2><div class="list"><div class="toggle"><span><b>${prof.role === 'clinician' ? t('switchToPatient') : t('switchToClin')}</b><br><small class="muted">${t('switchD')}</small></span><button class="btn sm ghost" data-a="role">${t('change')}</button></div>${prof.role === 'clinician' ? `<div class="toggle"><span><b>${esc(tp('flagTitle'))}</b><br><small class="muted">${esc(tp('flagD'))}</small></span><button class="switch ${gaitOn() ? 'on' : ''}" data-flag="gait" role="switch" aria-checked="${gaitOn()}" aria-label="${esc(tp('flagTitle'))}"></button></div>` : ''}</div>
     <h2>${t('about')}</h2><div class="card small"><p style="margin-top:0">${t('aboutD')}</p><p class="muted" style="margin-bottom:0">${t('disclaimer')}</p></div>
     ${store.isNative() ? '' : `<h2>${t('offTitle')}</h2><div class="card small"><p style="margin-top:0">${t('offD')}</p><button class="btn ghost" data-a="offline" id="off-btn">${t('offBtn')}</button></div>`}
-    <h2>${t('bkTitle')}</h2><div class="card small"><p style="margin-top:0">${t('bkD')}</p><input type="file" id="bk-file" accept=".json,application/json" hidden><button class="btn ghost" data-a="import">${t('bkImport')}</button></div>
+    <h2>${t('bkTitle')}</h2><div class="card small"><p style="margin-top:0">${t('bkD')}</p><p class="note">${t('bkHealth')}</p><input type="file" id="bk-file" accept=".json,application/json" hidden><button class="btn ghost" data-a="import">${t('bkImport')}</button></div>
     <div class="stack" style="margin-top:16px"><button class="btn ghost" data-a="export">${t('exportData')}</button>
       <button class="btn danger" data-a="erase">${t('deleteLocal')}</button>
       ${store.isCloud() ? `<button class="btn danger" data-a="cloudDel">${t('cloudDelBtn')}</button>` : ''}
@@ -315,7 +317,7 @@ export function viewProfile(): void {
   }
   q('[data-a="export"]').onclick = async () => {
     try {
-      const r = await saveFile(store.exportData(), `mobilis-${P.todayKey()}.json`, 'application/json', {
+      const r = await saveFile(await exportBackup(), `mobilis-${P.todayKey()}.json`, 'application/json', {
         title: t('exportData'),
       });
       if (r !== 'cancelled') toast(t('fileReady'));
@@ -329,10 +331,10 @@ export function viewProfile(): void {
     const f = (e.target as HTMLInputElement).files?.[0];
     if (!f) return;
     try {
-      const r = await store.importData(await f.text(), { replaceProfile: !profile()?.pathology });
+      const r = await importBackup(await f.text(), { replaceProfile: !profile()?.pathology });
       state.data = await store.loadData();
       applyTheme(); // réglages d'affichage de la sauvegarde
-      toast(t('bkOk', { n: r.sessions }), 4000);
+      toast(backupToast(r), 6000);
       go('#/home');
     } catch (err) {
       console.warn(err);
