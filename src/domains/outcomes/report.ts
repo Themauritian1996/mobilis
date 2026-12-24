@@ -465,7 +465,8 @@ export function dataFromSummary(
     last: p.last,
     delta: p.delta,
     improvement: p.improvement,
-    mcid: p.mcidReached ? true : null,
+    // Le résumé ne porte pas la DMCI : elle vient du catalogue (« Non » ≠ « – », sans DMCI connue).
+    mcid: p.mcidReached || !!instrumentDef(p.id)?.mcid || null,
     mcidReached: !!p.mcidReached,
     higherIsBetter: p.higherIsBetter,
     range: p.range,

@@ -128,6 +128,23 @@ describe('résumé partagé', () => {
     expect(d.badges).toEqual({ total: 0, inPeriod: 0 });
   });
 
+  it('DMCI non atteinte : « Non » dans le PDF du clinicien, pas « – » comme un questionnaire sans DMCI', () => {
+    const row = { name: 'x', n: 2, baseline: 6, last: 6, delta: 0, mcidReached: false };
+    const d = dataFromSummary(
+      {
+        prom: [
+          { id: 'nprs', ...row },
+          { id: 'c_1', ...row },
+        ],
+      },
+      { now: NOW },
+    );
+    expect(d.prom.map((p) => [!!p.mcid, p.mcidReached])).toEqual([
+      [true, false],
+      [false, false],
+    ]);
+  });
+
   it('adhérence plafonnée à 100 %, badges (liste ou nombre), douleur des séances', () => {
     const d = dataFromSummary(
       {
