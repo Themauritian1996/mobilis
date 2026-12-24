@@ -120,6 +120,7 @@ import {
   syncProgress,
   updateProfile,
 } from '../app-state.ts';
+import { refreshReminders } from './calendar.ts';
 import { esc, sleep } from '../components/html.ts';
 import { icon, IC } from '../components/icons.ts';
 import { toast } from '../components/toast.ts';
@@ -2597,6 +2598,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       });
       state.data = await store.loadData();
       void syncProgress();
+      refreshReminders(curProfile()); // APK : pas de rappel aujourd'hui, la séance est faite
       if (curProfile()['role'] !== 'clinician')
         void import('../../../www/js/badges.js')
           .then((m) => m.syncBadges())

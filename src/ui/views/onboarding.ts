@@ -24,13 +24,14 @@ import { canToggleDay, toggleDay } from '../../../www/js/longterm.js';
 import { doseText } from '../../domains/rehab/training.ts';
 import { rxExtrasRom } from '../../domains/outcomes/rom.ts';
 import { rxBaseOf, rxUpdatePatch } from '../../domains/rehab/rx-update.ts';
-import { scheduleReminders } from '../../domains/rehab/calendar.ts';
+import { scheduleReminders, trainedOn } from '../../domains/rehab/calendar.ts';
 import {
   state,
   go,
   render,
   profile,
   resendProgress,
+  sessions,
   updateProfile,
   type OnboardState,
   type PathCandidate,
@@ -831,7 +832,7 @@ export async function checkRxUpdate(): Promise<void> {
     if (np.role !== 'clinician') store.applySharedAI(sharedOf(rx)); // ajout, changement ou retrait de l'accès IA
     if (np.remind?.on) {
       try {
-        void scheduleReminders(np);
+        void scheduleReminders(np, trainedOn(sessions(), P.todayKey()));
       } catch (e) {
         console.warn(e);
       }

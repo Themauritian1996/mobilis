@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appointments, nextReminderAt, planReminders } from './calendar.ts';
+import { appointments, nextReminderAt, planReminders, trainedOn } from './calendar.ts';
 
 const at = (k: string, h = 12): number => new Date(`${k}T${String(h).padStart(2, '0')}:00`).getTime();
 
@@ -64,5 +64,27 @@ describe('changement d’heure', () => {
       if (tz === undefined) delete process.env['TZ'];
       else process.env['TZ'] = tz;
     }
+  });
+});
+
+describe('séance du jour déjà faite', () => {
+  it('pas de rappel aujourd’hui ; les jours suivants et les rendez-vous restent', () => {
+    const now = new Date(2026, 10, 16, 10).getTime(); // lundi, jour prévu
+    const prof = {
+      days: [1, 3],
+      remind: { on: true, time: '18:00' },
+      appointments: [{ date: '2026-11-17', time: '09:00' }],
+    };
+    const days = (done: boolean): string[] =>
+      planReminders(prof as never, now, done).map((n) => `${n.id >= 500 ? 'rdv' : 'sel'}${n.schedule.at.getDate()}`);
+    expect(days(false).slice(0, 2)).toEqual(['sel16', 'sel18']);
+    expect(days(true)[0]).toBe('sel18');
+    expect(days(true)).toContain('rdv16');
+  });
+  it('faite = au moins un exercice terminé ce jour-là', () => {
+    const date = new Date(2026, 10, 16, 9).getTime();
+    expect(trainedOn([{ date, items: [{}] }], '2026-11-16')).toBe(true);
+    expect(trainedOn([{ date, items: [{ partial: true }] }], '2026-11-16')).toBe(false);
+    expect(trainedOn([{ date, items: [{}] }], '2026-11-17')).toBe(false);
   });
 });
