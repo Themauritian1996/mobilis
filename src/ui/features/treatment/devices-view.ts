@@ -4,11 +4,10 @@
  * d'ajustement (monter / descendre de n crans) et enregistrement dans le dossier (évaluation « custom » + action de plan).
  * Pas de formule par la taille. L'image de la caméra n'est ni enregistrée ni envoyée : seul l'angle l'est.
  */
-import { getLang } from '../../../../www/js/i18n.js';
+import { locale } from '../../../../www/js/i18n.js';
 import type { Patient } from '../../../core/types/clinical.ts';
 import { acceptActions, newPlan, revise } from '../../../domains/treatment/plan.ts';
 import {
-  BANNER,
   adviseAdjustment,
   buildDeviceAction,
   buildDeviceAssessment,
@@ -51,11 +50,12 @@ import {
   savePlan,
   selfPatientId,
 } from './data.ts';
+import { tx } from './content.ts';
 import { STRINGS } from './strings.ts';
 
 const t = makeT(STRINGS);
-const lang = (): 'fr' | 'en' => (getLang() === 'fr' ? 'fr' : 'en');
-const num = (n: number, d = 0): string => n.toFixed(d).replace('.', lang() === 'fr' ? ',' : '.');
+const num = (n: number, d = 0): string =>
+  n.toLocaleString(locale(), { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: false });
 
 const affectedOf = (p: Patient | null): AffectedSide => {
   const s = p?.affectedSide;
@@ -95,7 +95,7 @@ const confidenceLabel = (c: string): string => {
  * localisé (`à vérifier`) et les identifiants de référence bruts (`yi1996`, `sehgal2021`…) par leur citation lisible.
  */
 export function cleanDeviceText(text: string): string {
-  return text
+  return tx(text)
     .replace(/\bto_verify\b/g, () => t('toVerify'))
     .replace(/\b([a-z]{2,}(?:19|20)\d{2})\b/g, (id) => referenceLabel(id));
 }
@@ -103,7 +103,7 @@ export function cleanDeviceText(text: string): string {
 function guideHtml(S: State): string {
   const g = deviceGuide(S.device);
   const hold = holdSide(S.device, S.affected);
-  return `<section class="card tx-card" aria-labelledby="ad-guide-h"><h2 id="ad-guide-h">${esc(g.name[lang()])}</h2>
+  return `<section class="card tx-card" aria-labelledby="ad-guide-h"><h2 id="ad-guide-h">${esc(tx(g.name.fr))}</h2>
     <p class="small muted">${esc(cleanDeviceText(PRINCIPLE))}</p>
     <h3>${t('adLandmarks')}</h3>
     <ul class="tx-list">${g.landmarks
@@ -113,7 +113,7 @@ function guideHtml(S: State): string {
       )
       .join('')}</ul>
     <h3>${t('adSide')}</h3>
-    <p class="tx-callout"><b>${esc(hold.text)}</b> ${refList(hold.refs)}</p>
+    <p class="tx-callout"><b>${esc(cleanDeviceText(hold.text))}</b> ${refList(hold.refs)}</p>
     <h3>${t('adSequence')}</h3>
     <ol class="tx-steps">${g.sequence
       .map(
@@ -150,7 +150,7 @@ function resultHtml(S: State, canSave: boolean): string {
   return `<section class="card tx-card" aria-labelledby="ad-res-h"><h2 id="ad-res-h">${t('adResult')}</h2>
     <p class="tx-big"><b class="tnum">${num(r.flexionDeg)}°</b> <span class="tx-chip ${cls}">${t(`el_${a.status}`)}</span></p>
     <p class="small">${t('adTarget')} ${ELBOW_TARGET.min}–${ELBOW_TARGET.max}° · ${t('errorMargin')} ± ${r.source === 'camera' ? CAMERA_ELBOW_ERROR.deg : 2}° ${r.source === 'camera' ? `<span class="tx-chip soft">${t('estimate')}</span>` : `<span class="tx-chip">${t('adManual')}</span>`}</p>
-    <p class="tx-callout" role="status"><b>${esc(a.message)}</b></p>
+    <p class="tx-callout" role="status"><b>${esc(tx(a.message))}</b></p>
     <label class="field"><span>${t('adNotch')}</span><input class="input" id="ad-notch" type="number" step="0.25" min="0.5" max="10" inputmode="decimal" value="${S.notchCm}"><small class="muted">${t('adNotchHint', { n: DEFAULT_NOTCH_CM })}</small></label>
     <div class="row wrap tx-btns">
       <button class="btn" data-act="save" ${S.saved ? 'disabled' : ''}>${icon('check', 18)} ${S.saved ? t('adSaved') : t('adSave')}</button>
@@ -164,9 +164,9 @@ function html(S: State, canSave: boolean): string {
   const hold = holdSide(S.device, S.affected);
   const arms: readonly Side[] = ['L', 'R'];
   return `<section class="screen tx"><div class="topbar"><button class="icon-btn" data-go="${canSave ? `#/plan/${esc(S.patientId)}` : '#/home'}" aria-label="${t('back')}">${icon('back', 20)}</button><h1>${t('adTitle')}</h1></div>
-    <div class="tx-banner" role="note">${icon('shield', 18)} <span>${esc(BANNER)}</span></div>
+    <div class="tx-banner" role="note">${icon('shield', 18)} <span>${esc(t('banner'))}</span></div>
     <section class="card tx-card"><h2>${t('adChoose')}</h2>
-      <div class="pills" role="group" aria-label="${t('adChoose')}">${DEVICE_KINDS.map((d) => `<button class="pill ${S.device === d ? 'on' : ''}" data-dev="${d}" aria-pressed="${S.device === d}">${esc(DEVICE_LABEL[d][lang()])}</button>`).join('')}</div>
+      <div class="pills" role="group" aria-label="${t('adChoose')}">${DEVICE_KINDS.map((d) => `<button class="pill ${S.device === d ? 'on' : ''}" data-dev="${d}" aria-pressed="${S.device === d}">${esc(tx(DEVICE_LABEL[d].fr))}</button>`).join('')}</div>
       <label class="field"><span>${t('adAffected')}</span><select class="input" id="ad-aff">${(
         ['left', 'right', 'bilateral', 'none'] as const
       )
@@ -199,7 +199,7 @@ export async function renderDevices(ctx: FeatureRouteContext): Promise<void> {
   if (!patientId) {
     const list = await listPatients();
     el().innerHTML = `<section class="screen tx"><div class="topbar"><button class="icon-btn" data-go="#/clinic" aria-label="${t('back')}">${icon('back', 20)}</button><h1>${t('adTitle')}</h1></div>
-      <div class="tx-banner" role="note">${icon('shield', 18)} <span>${esc(BANNER)}</span></div>
+      <div class="tx-banner" role="note">${icon('shield', 18)} <span>${esc(t('banner'))}</span></div>
       <section class="card tx-card"><h2>${t('choosePatient')}</h2>${
         list.length
           ? `<ul class="tx-list">${list.map((p) => `<li><a class="btn ghost tx-pick" href="#/aides/${esc(p.id)}">${esc(p.displayName || p.researchId || p.id)}</a></li>`).join('')}</ul>`
@@ -268,7 +268,7 @@ export async function renderDevices(ctx: FeatureRouteContext): Promise<void> {
     S.saved = false;
     stopCam();
     const a = adviceOf(S)!;
-    speak(t('cueDone', { deg: Math.round(r.flexionDeg) }) + ' ' + a.message, { interrupt: true });
+    speak(t('cueDone', { deg: Math.round(r.flexionDeg) }) + ' ' + tx(a.message), { interrupt: true });
     showResult();
     el().querySelector<HTMLElement>('#ad-result')?.scrollIntoView({ block: 'nearest' });
   };

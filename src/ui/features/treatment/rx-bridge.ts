@@ -7,11 +7,13 @@
  * pathologie n'est choisie ; ce pont propose donc de rattacher (facultatif) une pathologie de la région, qui ne
  * remplace pas les exercices déposés. Choisir une pathologie ou une phase DANS l'éditeur remplacerait la liste.
  */
+import { tr } from '../../../../www/js/i18n.js';
 import * as store from '../../../../www/js/store.js';
 import { newRxForm, PATHOLOGY_LIST, type RxForm, type StoredRx } from '../../../domains/clinic/rx.ts';
 import { rxPrefill, type RxPrefill } from '../../../domains/treatment/plan.ts';
 import { defaultExerciseCatalogue } from '../../../domains/treatment/catalogues.ts';
 import type { TreatmentPlan } from '../../../domains/treatment/types.ts';
+import { rxLabel, rxNotes } from './content.ts';
 import { go, profile, state, type Profile } from '../../app-state.ts';
 
 export interface ProgramRef {
@@ -40,10 +42,10 @@ export async function listPrograms(): Promise<ProgramRef[]> {
 /** Pathologies du catalogue pour la région d'un préremplissage (identifiant, nom). */
 export function pathologiesOf(region: string | null): { id: string; name: string }[] {
   if (!region) return [];
-  return PATHOLOGY_LIST.filter((p) => p.region === region).map((p) => {
-    const n = p.name as { fr?: string; en?: string } | string;
-    return { id: p.id, name: typeof n === 'string' ? n : (n.fr ?? n.en ?? p.id) };
-  });
+  return PATHOLOGY_LIST.filter((p) => p.region === region).map((p) => ({
+    id: p.id,
+    name: tr(p.name as { fr: string; en: string }) || p.id,
+  }));
 }
 
 export function prefillOf(plan: TreatmentPlan): RxPrefill {
@@ -85,8 +87,8 @@ export async function openRxEditor(
     form.ids = [...pre.ids];
     if (pre.region) form.region = pre.region;
     form.side = pre.side ?? 'both';
-    form.notes = pre.notes;
-    form.label = `Plan de marche — révision ${plan.revision}`;
+    form.notes = rxNotes(plan.revision);
+    form.label = rxLabel(plan.revision);
   }
   if (opts.pathology && !rx) form.pathology = opts.pathology;
   state.clinic = form;

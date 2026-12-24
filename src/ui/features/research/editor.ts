@@ -16,7 +16,7 @@ import { TESTS as ROM_TESTS } from '../../../domains/outcomes/data/romtests.ts';
 import { FREE_ORDER, INSTRUMENTS, LICENSED_ORDER } from '../../../domains/outcomes/data/proms.ts';
 import { icon } from '../../components/icons.ts';
 import { toast } from '../../components/toast.ts';
-import { bi, describeMeasure, esc, newId, promName, t } from './shared.ts';
+import { bi, describeMeasure, esc, newId, promName, t, tx, unitText } from './shared.ts';
 import { LANDMARK_LABELS, METRIC_LABELS, PHASE_LABELS } from './strings.ts';
 
 export interface ProtocolDraft {
@@ -101,14 +101,14 @@ function measureFormHtml(f: MeasureFormState): string {
         l.push(
           opt(
             o.metricId,
-            `${bi(METRIC_LABELS[o.metricId]) || o.metricId}${o.phase ? ` (${o.phase})` : ''} — ${o.unit}`,
+            `${bi(METRIC_LABELS[o.metricId]) || o.metricId}${o.phase ? ` (${o.phase})` : ''} — ${unitText(o.unit)}`,
             f.metric,
           ),
         );
         groups.set(o.group, l);
       }
       const sided = f.metric === 'curve' || !!GAIT_METRIC_OPTIONS.find((o) => o.metricId === f.metric)?.sided;
-      body = `<label class="field"><span>${esc(t('rs_metric'))}</span><select class="input" data-f="metric">${[...groups.entries()].map(([g, os]) => `<optgroup label="${esc(g)}">${os.join('')}</optgroup>`).join('')}<optgroup label="—">${opt('curve', t('rs_curveAtPhase'), f.metric)}</optgroup></select></label>
+      body = `<label class="field"><span>${esc(t('rs_metric'))}</span><select class="input" data-f="metric">${[...groups.entries()].map(([g, os]) => `<optgroup label="${esc(t('rs_group_' + g))}">${os.join('')}</optgroup>`).join('')}<optgroup label="—">${opt('curve', t('rs_curveAtPhase'), f.metric)}</optgroup></select></label>
         ${f.metric === 'curve' ? `<label class="field"><span>${esc(t('rs_curve'))}</span><select class="input" data-f="curve">${GAIT_CURVE_IDS.map((c) => opt(c, bi(METRIC_LABELS[c]), f.curve)).join('')}</select></label>${momentFields(f)}` : ''}
         ${sided ? sideSelect(f.side, false) : ''}`;
       break;
@@ -119,7 +119,7 @@ function measureFormHtml(f: MeasureFormState): string {
     case 'custom_angle':
       body = `<p class="small muted">${esc(t('rs_customHint'))}</p>
         <div class="rs-custom">${skeletonSvg(f.picks)}
-        <div class="rs-custom-side">${[0, 1, 2].map((k) => `<label class="field"><span>${k + 1}${k === 1 ? ' (sommet / vertex)' : ''}</span><select class="input" data-pick="${k}"><option value="">—</option>${SKELETON_POINTS.map((p) => opt(String(p.index), bi(LANDMARK_LABELS[p.key]), String(f.picks[k] ?? ''))).join('')}</select></label>`).join('')}
+        <div class="rs-custom-side">${[0, 1, 2].map((k) => `<label class="field"><span>${k + 1}${k === 1 ? ` (${esc(t('rs_vertex'))})` : ''}</span><select class="input" data-pick="${k}"><option value="">—</option>${SKELETON_POINTS.map((p) => opt(String(p.index), bi(LANDMARK_LABELS[p.key]), String(f.picks[k] ?? ''))).join('')}</select></label>`).join('')}
         <button type="button" class="btn sm ghost" data-a="picks-reset">${esc(t('rs_customReset'))}</button></div></div>
         ${sideSelect(f.side, false)}${momentFields(f)}
         <label class="field"><span>${esc(t('rs_reference'))}</span><select class="input" data-f="reference">${opt('raw', t('rs_ref_raw'), f.reference)}${opt('fromStanding', t('rs_ref_standing'), f.reference)}</select></label>
@@ -222,7 +222,7 @@ function measuresListHtml(ms: readonly MeasureDefinition[]): string {
   return `<ul class="list rs-mlist">${ms
     .map(
       (m, i) =>
-        `<li class="rs-mrow"><div class="grow"><b>${esc(m.label)}</b><br><small class="muted">${esc(describeMeasure(m))}${m.kind === 'custom_angle' ? ` · ${esc(t('rs_estimate'))}` : ''}</small></div><button type="button" class="btn sm ghost" data-a="m-del" data-i="${i}" aria-label="${esc(t('rs_remove'))} ${esc(m.label)}">${icon('close', 16)}</button></li>`,
+        `<li class="rs-mrow"><div class="grow"><b>${esc(tx(m.label))}</b><br><small class="muted">${esc(describeMeasure(m))}${m.kind === 'custom_angle' ? ` · ${esc(t('rs_estimate'))}` : ''}</small></div><button type="button" class="btn sm ghost" data-a="m-del" data-i="${i}" aria-label="${esc(t('rs_remove'))} ${esc(tx(m.label))}">${icon('close', 16)}</button></li>`,
     )
     .join('')}</ul>`;
 }
@@ -231,7 +231,7 @@ function timepointsHtml(tps: readonly Timepoint[]): string {
   return `<div class="rs-tps">${tps
     .map(
       (tp, i) =>
-        `<div class="rs-tp row"><label class="grow"><span class="sr-only">${esc(t('rs_tpLabel'))}</span><input class="input" data-tp-label="${i}" value="${esc(tp.label)}" aria-label="${esc(t('rs_tpLabel'))}"></label><label class="rs-tp-off"><span class="sr-only">${esc(t('rs_tpOffset'))}</span><input class="input tnum" type="number" step="1" data-tp-off="${i}" value="${tp.offsetDays}" aria-label="${esc(t('rs_tpOffset'))}"></label><span class="small muted">${esc(t('rs_days'))}</span><button type="button" class="btn sm ghost" data-a="tp-del" data-i="${i}" aria-label="${esc(t('rs_remove'))} ${esc(tp.label)}">${icon('close', 16)}</button></div>`,
+        `<div class="rs-tp row"><label class="grow"><span class="sr-only">${esc(t('rs_tpLabel'))}</span><input class="input" data-tp-label="${i}" value="${esc(tx(tp.label))}" aria-label="${esc(t('rs_tpLabel'))}"></label><label class="rs-tp-off"><span class="sr-only">${esc(t('rs_tpOffset'))}</span><input class="input tnum" type="number" step="1" data-tp-off="${i}" value="${tp.offsetDays}" aria-label="${esc(t('rs_tpOffset'))}"></label><span class="small muted">${esc(t('rs_days'))}</span><button type="button" class="btn sm ghost" data-a="tp-del" data-i="${i}" aria-label="${esc(t('rs_remove'))} ${esc(tx(tp.label))}">${icon('close', 16)}</button></div>`,
     )
     .join(
       '',
@@ -242,7 +242,7 @@ function conditionsHtml(cs: readonly string[]): string {
   return `<p class="small muted">${esc(t('rs_conditionsHint'))}</p><div class="row wrap rs-conds">${cs
     .map(
       (c, i) =>
-        `<span class="chip">${esc(c)} <button type="button" class="rs-x" data-a="c-del" data-i="${i}" aria-label="${esc(t('rs_remove'))} ${esc(c)}">${icon('close', 12)}</button></span>`,
+        `<span class="chip">${esc(tx(c))} <button type="button" class="rs-x" data-a="c-del" data-i="${i}" aria-label="${esc(t('rs_remove'))} ${esc(tx(c))}">${icon('close', 12)}</button></span>`,
     )
     .join(
       '',
