@@ -28,12 +28,14 @@
 .prom-row { border: 1px solid var(--line); border-radius: 14px; padding: 12px; background: var(--surface); }
 .prom-nav .link { min-height: 44px; }
 .prom-screen h2 { text-transform: none; }
-.prom-row .input.sm { padding: 8px 10px; font-size: 14px; width: auto; min-height: 40px; }
+.prom-row .input.sm { padding: 8px 10px; font-size: 14px; width: auto; min-height: 44px; }
 .prom-row select.input.sm { padding-inline-end: 36px; min-width: min(13rem, 100%); max-width: 100%; text-overflow: clip; }
 .prom-delta, .prom-mid.pos { color: var(--pos); font-weight: 700; }
 .prom-delta.neg, .prom-mid.neg { color: var(--neg); }
 .prom-mid.pos { color: var(--pos); }
 .prom-clin + .prom-clin, .prom-hist + .prom-hist { margin-top: 10px; }
 .pills.wrapped { flex-wrap: wrap; overflow: visible; padding-inline: 0; margin-inline: 0; }
+/* Nom d'exercice long : sur plusieurs lignes, jamais coupé au bord */
+.pills.wrapped .pill { flex: 0 1 auto; max-width: 100%; text-align: start; }
 .pill.lock { opacity: .55; border-style: dashed; }
 .seg[role=radiogroup] { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }

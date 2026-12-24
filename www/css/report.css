@@ -10,7 +10,8 @@
 .rp-scale { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 4px; }
 .rp-scale button { min-height: 48px; padding: 0; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--ink); font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums; }
 .rp-scale button.on { background: var(--brand); color: var(--on-brand); border-color: var(--brand); }
-@media (max-width: 360px) { .rp-scale { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+/* Onze cases sur un téléphone feraient moins de 44 px : deux rangées */
+@media (max-width: 560px) { .rp-scale { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 .rp-done { border-color: var(--pos); }
 .rp-done b { display: inline-flex; align-items: center; gap: 8px; }
 .rp-clin small { font-size: 12px; }

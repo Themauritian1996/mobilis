@@ -173,7 +173,12 @@ export function romChartSvg(
   const alt = ser
     .map(({ s, rows }) => `${s ? sideName(s) + ': ' : ''}${rows.map((r) => Math.round(r.deg)).join(', ')}`)
     .join(' / ');
-  return `<svg class="rom-chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(testName(testId))} — ${esc(alt)}">${band}${ticks}${lines}<text x="${L}" y="${h - 6}" class="rom-tx">${esc(dateS(t0))}</text><text x="${w - R}" y="${h - 6}" text-anchor="end" class="rom-tx">${esc(dateS(t1))}</text></svg>`;
+  // Une seule date : écrite une fois, sous le point
+  const dates =
+    dateS(t0) === dateS(t1)
+      ? `<text x="${L + iw / 2}" y="${h - 6}" text-anchor="middle" class="rom-tx">${esc(dateS(t0))}</text>`
+      : `<text x="${L}" y="${h - 6}" class="rom-tx">${esc(dateS(t0))}</text><text x="${w - R}" y="${h - 6}" text-anchor="end" class="rom-tx">${esc(dateS(t1))}</text>`;
+  return `<svg class="rom-chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(testName(testId))} — ${esc(alt)}">${band}${ticks}${lines}${dates}</svg>`;
 }
 const spark = (pts: readonly (readonly [number, number])[] | null | undefined, w = 72, h = 24): string => {
   if (!pts || pts.length < 2) return '';
@@ -525,7 +530,6 @@ export async function viewRom(
   root.innerHTML = `<div class="stage"><video playsinline muted hidden poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video><canvas class="overlay"></canvas>
     <div class="hud-top"><button class="icon-btn" data-r="close" aria-label="${esc(t('close'))}">${icon('close', 20)}</button><div class="hud-title"><b>${esc(tr(T.name))}</b><small>${esc(sd ? sideName(sd) + ' · ' : '')}${esc(t(T.view === 'side' ? 'rom_viewSide' : 'rom_viewFront'))}</small></div>
       <div class="hud-btns"><button class="icon-btn" data-r="flip" aria-label="${esc(t('camSwitch'))}">${icon('flip', 20)}</button></div></div>
-    <div id="cbadge"></div>
     <div class="rom-sidebig" hidden></div>
     <div class="counter rom-live" hidden><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" stroke="rgba(255,255,255,.18)" stroke-width="5" fill="none"/><circle id="rring" cx="50" cy="50" r="44" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" stroke-dasharray="${RING}" stroke-dashoffset="${RING}"/></svg><div class="val"><div><b id="rdeg">–</b><small id="rlbl"></small></div></div></div>
     <div class="cue" hidden><span></span></div>
@@ -533,6 +537,7 @@ export async function viewRom(
     <div class="place rstart" hidden role="status" aria-live="polite"><div class="place-ico"></div><div class="place-txt"></div><div class="rstart-chk"></div><div class="place-ai" hidden></div><div class="place-bar"><i></i></div><div class="place-btns"><button class="btn sm ghost" data-r="start-skip">${esc(t('rom_ready'))}</button></div></div>
     <div class="center-msg" hidden></div>
     <div class="setup"></div></div>
+    <div id="cbadge"></div>
     <div class="bottom"><button class="btn ghost" data-r="manual">${esc(t('rom_manual'))}</button><button class="btn" data-r="finish" hidden>${esc(t('rom_finish'))}</button></div>`;
   document.body.appendChild(root);
   host.innerHTML = '';

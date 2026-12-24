@@ -1,6 +1,7 @@
 // Écran « Progrès » (reprise de www/js/app.js) : courbes hebdomadaires, assiduité, journal, niveaux, dernières séances.
 import { t, locale } from '../../../www/js/i18n.js';
-import { tr } from '../components/l10n.ts';
+import { fmtNum, tr } from '../components/l10n.ts';
+import { sideKey, workedSide } from '../../domains/outcomes/follow-up.ts';
 import * as P from '../../../www/js/program.js';
 import { rangeWeeks, inRange } from '../../../www/js/longterm.js';
 import { coachComment, speakRich } from '../../../www/js/coach.js';
@@ -28,6 +29,11 @@ interface HistItem {
   change?: number;
   note?: string;
 }
+
+const sideLabel = (i: unknown): string => {
+  const s = workedSide([i]);
+  return s ? ' · ' + t(sideKey(s)) : '';
+};
 
 export function viewProgress(): void {
   const prof = profOf();
@@ -71,7 +77,7 @@ export function viewProgress(): void {
     <h2>${t('levels')}</h2><div class="list">${prog.map((x) => `<div class="toggle"><span class="small"><b>${esc(tr(EXERCISES[x.id]?.name))}</b></span>${lvlBar(x.level)}</div>`).join('')}</div>
     ${
       hist.length
-        ? `<div class="sec-head"><h2>${t('history')}</h2><button class="link small" data-go="#/history">${t('histSeeAll')}</button></div><div class="list">${hist.map((s: SessionRecord) => `<div class="toggle"><span><b>${new Date(s.date ?? 0).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' })}</b><br><small class="muted">${((s.items ?? []) as HistItem[]).map((i) => `${esc(tr(EXERCISES[i.id]?.name))} ${!isNil(i.pain) ? ` · ${i.pain}/10` : ''}${i.partial ? ` · ${t('partialSaved')}` : ''}${(i.change ?? 0) > 0 ? ' ↑' : (i.change ?? 0) < 0 ? ' ↓' : ''}${i.note ? `<br><span style="color:var(--ink)">« ${esc(i.note)} »</span>` : ''}`).join('<br>')}</small></span></div>`).join('')}</div>`
+        ? `<div class="sec-head"><h2>${t('history')}</h2><button class="link small" data-go="#/history">${t('histSeeAll')}</button></div><div class="list">${hist.map((s: SessionRecord) => `<div class="toggle"><span><b>${new Date(s.date ?? 0).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' })}</b><br><small class="muted">${((s.items ?? []) as HistItem[]).map((i) => `${esc(tr(EXERCISES[i.id]?.name))}${sideLabel(i)} ${!isNil(i.pain) ? ` · ${fmtNum(i.pain)}/10` : ''}${i.partial ? ` · ${t('partialSaved')}` : ''}${(i.change ?? 0) > 0 ? ' ↑' : (i.change ?? 0) < 0 ? ' ↓' : ''}${i.note ? `<br><span style="color:var(--ink)">« ${esc(i.note)} »</span>` : ''}`).join('<br>')}</small></span></div>`).join('')}</div>`
         : ''
     }
   </section>${nav('progress', navRole())}`;

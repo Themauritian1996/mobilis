@@ -63,6 +63,11 @@ export async function renderCapture(ctx: FeatureRouteContext): Promise<void> {
   const { patientId, study } = parsed;
   const role = viewerRole(profile()?.role);
   const patientMode = role === 'patient';
+  // Adresse sans patient (#/marche, retour arrière) : choisir un patient plutôt que rester sur « Chargement… ».
+  if (!patientId) {
+    go('#/patients');
+    return;
+  }
   // Le patient ne capture que dans son propre dossier ; pas de « refaire après modification » (réservé au clinicien).
   const baselineId = patientMode ? undefined : parsed.baselineId;
   if (!canCapture(role, patientId, currentUid())) {

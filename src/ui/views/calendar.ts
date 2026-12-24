@@ -137,7 +137,7 @@ export function viewCalendar(): void {
         .join('')}</div>
       <div class="legend" style="margin-top:12px"><span><i class="d-done"></i>${t('calDone')}</span><span><i class="d-plan" style="height:6px;width:6px;border-radius:50%"></i>${t('calPlanned')}</span><span><i class="d-miss"></i>${t('calMissed')}</span><span><i class="d-appt"></i>${t('calAppt')}</span></div>
     </div>
-    <div class="list" style="margin-top:10px"><div class="kpis"><div><b>${monthDone}</b><span>${t('sessionsMonth')}</span></div><div><b>${adh.pct}%</b><span>${t('adherence')}</span></div><div><b>${P.weekNumber(prof)}</b><span>${t('week')}</span></div></div></div>
+    <div class="list" style="margin-top:10px"><div class="kpis"><div><b>${monthDone}</b><span>${tp('sessionsMonth', monthDone)}</span></div><div><b>${adh.pct}%</b><span>${t('adherence')}</span></div><div><b>${P.weekNumber(prof)}</b><span>${t('week')}</span></div></div></div>
 
     <h2>${selDate.toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
     <div class="list">
@@ -155,7 +155,7 @@ export function viewCalendar(): void {
                 : (i.change ?? 0) < 0
                   ? '<span class="neg" title="−1">↓</span>'
                   : '';
-            return `<div class="toggle" style="padding:8px 0"><span><b>${esc(ex ? tr(ex.name) : i.id)}</b><br><small class="muted">${t('level')} ${i.level ?? '–'}/5 ${ch} · ${(i.sets || []).length} ${t('calSets')}${!isNil(i.pain) ? ` · ${t('calPain')} ${i.pain}/10` : ''}${!isNil(i.difficulty) ? ` · ${t('calDifficulty')} ${i.difficulty}/5` : ''}</small></span></div>`;
+            return `<div class="toggle" style="padding:8px 0"><span><b>${esc(ex ? tr(ex.name) : i.id)}</b><br><small class="muted">${t('level')} ${i.level ?? '–'}/5 ${ch} · ${(i.sets || []).length} ${tp('calSets', (i.sets || []).length)}${!isNil(i.pain) ? ` · ${t('calPain')} ${i.pain}/10` : ''}${!isNil(i.difficulty) ? ` · ${t('calDifficulty')} ${i.difficulty}/5` : ''}</small></span></div>`;
           })
           .join('')}</div>`,
         )
@@ -167,9 +167,8 @@ export function viewCalendar(): void {
           : ''
       }
       ${!daySessions.length && !si.planned && !si.appt.length ? `<div class="toggle"><span class="muted">${inSkip ? t('calRestChosen') : t('restDay')}</span></div>` : ''}
-      ${actions.length ? `<div class="row wrap" style="gap:8px;margin-top:4px">${actions.join('')}</div>` : ''}
+      ${actions.length ? `<div class="row wrap cal-actions">${actions.join('')}</div>` : ''}
       ${si.appt.map((a) => `<div class="toggle"><span><b>${t('calAppt')}${a.time ? ' · ' + esc(a.time) : ''}</b><br><small class="muted">${esc(a.note || '')}</small></span>${a.fromRx ? '' : `<button class="btn sm danger" data-del="${a._i}" aria-label="${t('remove')} ${esc(a.date)}">${t('remove')}</button>`}</div>`).join('')}
-      ${!daySessions.length && !si.planned && !si.appt.length ? `<div class="toggle"><span class="muted">${t('restDay')}</span></div>` : ''}
     </div>
 
     <h2>${t('addAppt')}</h2>

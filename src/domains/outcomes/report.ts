@@ -4,6 +4,7 @@
 import type { Localized } from '../../core/i18n/engine.ts';
 import * as P from '../rehab/program.ts';
 import { dayAfter } from './rom.ts';
+import { workedSide } from './follow-up.ts';
 import type { JournalEntry, Profile, Session } from '../rehab/types.ts';
 import {
   EXERCISES,
@@ -51,8 +52,12 @@ export function reportPeriod(
   sess: readonly Session[] = [],
   now: number = Date.now(),
 ): { from: number; to: number } {
-  const first = sess.length ? Math.min(...sess.map((s) => s.date)) : null;
-  const from = lastReportTs(p) ?? (startOf(p) || first || now - 28 * DAY);
+  // Séances saisies après coup, datées d'avant l'inscription : comptées, sauf celles d'un programme précédent.
+  const since = p?.startDate ? dayKey(p.startDate) : '';
+  const mine = sess.filter((s) => dayKey(s.date) >= since).map((s) => s.date);
+  const first = mine.length ? Math.min(...mine) : null;
+  const base = startOf(p);
+  const from = lastReportTs(p) ?? (base && first ? Math.min(base, first) : base || first || now - 28 * DAY);
   return { from: Math.min(from, now), to: now };
 }
 
@@ -190,6 +195,7 @@ export function buildReportData(
       return {
         id,
         name: nameOfEx(id),
+        side: workedSide(its),
         level,
         levelStart: its.length ? (firstIt?.level ?? null) : null,
         sessions: its.length,
@@ -272,6 +278,7 @@ export function buildReportData(
       return {
         id: i.id,
         name: nameOfEx(i.id),
+        side: workedSide([i]),
         sets: sets.length,
         reps: sum('reps'),
         full: sum('full'),

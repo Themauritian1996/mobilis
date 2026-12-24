@@ -398,7 +398,6 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       <button class="icon-btn" data-t="replace" hidden aria-label="${t('pl_reframe')}" title="${t('pl_reframe')}">${icon('cam', 20)}</button>
       <button class="icon-btn" data-t="video" aria-pressed="true"></button>
       <button class="icon-btn" data-t="flip" aria-label="${t('camSwitch')}" title="${t('camSwitch')}">${icon('flip', 20)}</button></div></div>
-    <div id="cbadge"></div>
     <div class="vid-off" hidden>${icon('eyeOff', 18)} <span>${t('videoOffNote')}</span></div>
     <div class="depth" hidden><i style="height:0"></i></div>
     <div class="counter" hidden><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" stroke="rgba(255,255,255,.18)" stroke-width="5" fill="none"/><circle id="ring" cx="50" cy="50" r="44" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" stroke-dasharray="${RING}" stroke-dashoffset="${RING}"/></svg><div class="val"><div><b id="cnt">0</b><small id="cntlbl"></small></div></div></div>
@@ -409,6 +408,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       <div class="place-btns"><button class="btn sm ghost" data-t="place-ai" hidden>${icon('spark', 14)} ${t('pl_ai')}</button><button class="btn sm ghost" data-t="place-skip">${t('pl_skip')}</button></div></div>
     <div class="center-msg" hidden></div>
     <div class="setup" hidden></div></div>
+    <div id="cbadge"></div>
     <div class="bottom"><button class="btn ghost" data-t="guided">${t('doGuided')}</button><button class="btn ghost" data-t="cancel" hidden>${t('cancel')}</button><button class="btn ghost" data-t="pause" hidden>${icon('pause', 18)} ${t('pause')}</button><button class="btn" data-t="end" hidden>${t('endSet')}</button></div>`;
   document.body.appendChild(root);
   const appEl = document.getElementById('app');

@@ -3,7 +3,7 @@
 // Licences : le texte des questionnaires protégés est importé par le clinicien (JSON) et gardé dans les réglages de l'appareil
 // (store.settings().promLicenses = { instrumentId: { items:[{fr,en}], options:[{fr,en}]|null, importedAt } }) ; jamais dans le code ni dans la prescription.
 import { t, locale } from '../../../www/js/i18n.js';
-import { tr } from '../components/l10n.ts';
+import { tr, fmtNum } from '../components/l10n.ts';
 import * as store from '../../../www/js/store.js';
 import * as M from '../../../www/js/data/proms.js';
 import { profile, updateProfile, syncProgress, type Profile } from '../app-state.ts';
@@ -96,8 +96,7 @@ interface PromSummaryRow {
   series?: [number, number][];
 }
 
-const num = (x: number | null | undefined): string =>
-  isNil(x) ? '–' : new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 }).format(x);
+const num = (x: number | null | undefined): string => (isNil(x) ? '–' : fmtNum(x));
 const licenses = (): Record<string, unknown> => {
   try {
     return (store.settings()['promLicenses'] as Record<string, unknown> | undefined) || {};
@@ -603,7 +602,7 @@ export function rxSectionProm(rx: PromRx = {}): {
         const def = defOf(p.id, custom);
         if (!def) return '';
         const lic = def.kind === 'licensed' && !isAvail(p.id, ctx);
-        return `<div class="prom-row" data-id="${esc(p.id)}"><div class="row between"><b>${esc(tr(def.name))}</b><button class="icon-btn" data-prm="${esc(p.id)}" aria-label="${t('remove')}" style="width:34px;height:34px">${icon('close', 16)}</button></div>
+        return `<div class="prom-row" data-id="${esc(p.id)}"><div class="row between"><b>${esc(tr(def.name))}</b><button class="icon-btn" data-prm="${esc(p.id)}" aria-label="${t('remove')}" style="width:44px;height:44px;flex:none">${icon('close', 16)}</button></div>
         ${lic ? `<div class="small neg">${t('pmLicReq')} — ${t('pmLicBlocked')}</div>` : ''}
         <div class="row wrap" style="margin-top:6px">${sel(p.every)}<label class="small muted row" style="gap:6px">${t('pmFirstAfter')}<input class="input sm" type="number" min="0" max="365" data-first value="${p.first}" style="width:76px"></label>
         ${isCustomIdLocal(p.id) ? `<button class="link small" data-pedit="${esc(p.id)}">${t('pmEdit')}</button>` : `<span class="small muted">${def.mcid ? t('pmMcidInfo', { v: def.mcid.value }) : ''}</span>`}</div></div>`;

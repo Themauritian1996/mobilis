@@ -1172,5 +1172,14 @@
 "voiceTest_noAi": "Prueba IA omitida: el coach IA está inactivo (ver el motivo arriba).",
 "voiceTest_aiFail": "El coach IA no respondió (clave, red o cuota).",
 "voiceTest_aiOk": "Coach IA: respuesta recibida y dicha en voz alta.",
-"voiceTestPrompt": "Di una frase de ánimo muy corta para un paciente en rehabilitación."
+"voiceTestPrompt": "Di una frase de ánimo muy corta para un paciente en rehabilitación.",
+"histDifficulty": "Dificultad (1 a 5)",
+"histClamped": "Guardado. Un valor fuera de la escala se ajustó al límite (dolor 0 a 10, dificultad 1 a 5).",
+"histPainEmpty": "Escribe un dolor de 0 a 10. Para quitarlo, usa «Eliminar».",
+"histPainClearAsk": "¿Borrar el dolor registrado?",
+"histPainClearD": "El campo está vacío: el dolor de este ejercicio ya no se contará.",
+"histPainClearOk": "Borrar",
+"sessionsMonth_one": "sesión este mes",
+"calSets_one": "serie",
+"liveNoImage": "El coach en vivo usa solo los ángulos medidos: no se envía ninguna imagen."
 }

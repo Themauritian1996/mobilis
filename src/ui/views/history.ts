@@ -2,7 +2,8 @@
 // (avec confirmation) et saisie d'une séance manquée (reprise de www/js/history.js).
 // La logique pure est dans longterm.js (testée dans tests/maint.test.mjs).
 import { t, locale } from '../../../www/js/i18n.js';
-import { tr } from '../components/l10n.ts';
+import { fmtNum, tr } from '../components/l10n.ts';
+import { difficultyEntry, painEntry, sideKey, workedSide } from '../../domains/outcomes/follow-up.ts';
 import * as P from '../../../www/js/program.js';
 import * as store from '../../../www/js/store.js';
 import { EXERCISES as EXERCISE_DATA } from '../../../www/js/data/exercises.js';
@@ -91,7 +92,10 @@ const exName = (id: string): string => {
   const ex = EXERCISES[id];
   return ex ? tr(ex.name) : id;
 };
-const clampPain = (v: number): number => Math.max(0, Math.min(10, Math.round(v)));
+const sideLabel = (i: unknown): string => {
+  const s = workedSide([i]);
+  return s ? ' · ' + t(sideKey(s)) : '';
+};
 
 async function refresh(): Promise<void> {
   state.data = await store.loadData();
@@ -127,7 +131,7 @@ export function viewHistory(): void {
         (
           s,
         ) => `<div class="hist-row"><div class="grow"><b>${fmt(s.date ?? 0)}</b>${s.manual ? ` <span class="chip sm">${t('histManual')}</span>` : ''}
-        <div class="small muted">${(s.items ?? []).map((i) => `${esc(exName(i.id))}${!isNil(i.pain) ? ' · ' + i.pain + '/10' : ''}${i.note ? ' — « ' + esc(i.note) + ' »' : ''}`).join('<br>')}</div></div>
+        <div class="small muted">${(s.items ?? []).map((i) => `${esc(exName(i.id))}${sideLabel(i)}${!isNil(i.pain) ? ' · ' + fmtNum(i.pain) + '/10' : ''}${i.note ? ' — « ' + esc(i.note) + ' »' : ''}`).join('<br>')}</div></div>
         <div class="hist-act"><button class="btn sm ghost" data-edit="${esc(s.id)}">${t('edit')}</button><button class="btn sm ghost danger" data-del="${esc(s.id)}" aria-label="${t('delete')} ${fmt(s.date ?? 0)}">${t('delete')}</button></div></div>`,
       )
       .join('');
@@ -141,7 +145,7 @@ export function viewHistory(): void {
       .map(
         (
           j,
-        ) => `<div class="hist-row"><div class="grow"><b>${fmt(new Date(j.day + 'T12:00').getTime())}</b><div class="small muted">${t('histPain')} : <b class="tnum">${j.pain}</b></div></div>
+        ) => `<div class="hist-row"><div class="grow"><b>${fmt(new Date(j.day + 'T12:00').getTime())}</b><div class="small muted">${t('histPain')} : <b class="tnum">${isNil(j.pain) ? '–' : fmtNum(j.pain)}</b></div></div>
         <div class="hist-act"><button class="btn sm ghost" data-edit="${esc(j.day)}">${t('edit')}</button><button class="btn sm ghost danger" data-del="${esc(j.day)}" aria-label="${t('delete')} ${esc(j.day)}">${t('delete')}</button></div></div>`,
       )
       .join('');
@@ -165,7 +169,7 @@ export function viewHistory(): void {
       .map((r) => {
         const def = instrumentDef(r.id, prof.promCustom as PromCustom);
         const nm: string = def ? tr(def.name) : r.id;
-        return `<div class="hist-row"><div class="grow"><b>${esc(nm)}</b><div class="small muted">${fmt(r.ts)}${typeof r.score === 'number' ? ' · <b class="tnum">' + r.score + '</b>' : ''}</div></div>
+        return `<div class="hist-row"><div class="grow"><b>${esc(nm)}</b><div class="small muted">${fmt(r.ts)}${typeof r.score === 'number' ? ' · <b class="tnum">' + fmtNum(r.score) + '</b>' : ''}</div></div>
         <div class="hist-act"><button class="btn sm ghost" data-edit="${r.ts}">${t('edit')}</button><button class="btn sm ghost danger" data-del="${r.ts}" aria-label="${t('delete')} ${esc(nm)}">${t('delete')}</button></div></div>`;
       })
       .join('');
@@ -236,6 +240,13 @@ const dateErr = (day: string): string | null => {
   return e === 'future' ? t('histErrFuture') : e === 'before' ? t('histErrBefore') : e ? t('histErrFuture') : null;
 };
 
+const confirmClearPain = (): Promise<boolean> =>
+  confirmSheet({ title: t('histPainClearAsk'), text: t('histPainClearD'), ok: t('histPainClearOk'), danger: true });
+const savedToast = (clamped: boolean): void => {
+  if (clamped) toast(t('histClamped'), 4500);
+  else toast(t('saved'));
+};
+
 function editSessionSheet(s: SessionRecord | undefined): void {
   if (!s) return;
   const items = s.items ?? [];
@@ -243,9 +254,10 @@ function editSessionSheet(s: SessionRecord | undefined): void {
     <label class="field"><span>${t('date')}</span><input class="input" type="date" id="hd" value="${dayKey(s.date ?? 0)}" max="${P.todayKey()}"></label>
     ${items
       .map(
-        (i, k) => `<div class="card" style="margin-bottom:8px" data-it="${k}"><b>${esc(exName(i.id))}</b>
+        (i, k) => `<div class="card" style="margin-bottom:8px" data-it="${k}"><b>${esc(exName(i.id))}${sideLabel(i)}</b>
       <div class="grid2" style="margin-top:8px"><label class="field"><span>${t('histPain')}</span><input class="input tnum" type="number" min="0" max="10" step="1" inputmode="numeric" data-pain value="${i.pain ?? ''}"></label>
-      <div class="field"><span>&nbsp;</span><button class="btn sm ghost danger" data-rm>${t('histRemoveEx')}</button></div></div>
+      <label class="field"><span>${t('histDifficulty')}</span><input class="input tnum" type="number" min="1" max="5" step="1" inputmode="numeric" data-diff value="${i.difficulty ?? ''}"></label></div>
+      <button class="btn sm ghost danger" data-rm style="margin-bottom:8px">${t('histRemoveEx')}</button>
       <label class="field"><span>${t('noteOpt')}</span><input class="input" data-note maxlength="400" value="${esc(i.note || '')}"></label></div>`,
       )
       .join('')}
@@ -269,23 +281,45 @@ function editSessionSheet(s: SessionRecord | undefined): void {
     const err = dateErr(day);
     if (err) return toast(err, 4000);
     const edits: Record<number, { pain: number | null; note: string }> = {};
+    const difficulty: (number | null)[] = [];
+    const cleared: number[] = [];
+    let clamped = false;
     bg.querySelectorAll<HTMLElement>('[data-it]').forEach((el) => {
       const k = +(el.dataset['it'] ?? 0);
-      const v = el.querySelector<HTMLInputElement>('[data-pain]')!.value;
-      edits[k] = {
-        pain: v === '' ? null : clampPain(+v),
-        note: el.querySelector<HTMLInputElement>('[data-note]')!.value.trim(),
-      };
+      const old = items[k]!;
+      const pain = painEntry(el.querySelector<HTMLInputElement>('[data-pain]')!.value, old.pain);
+      const diffRaw = el.querySelector<HTMLInputElement>('[data-diff]')!.value;
+      difficulty[k] = difficultyEntry(diffRaw, old.difficulty);
+      clamped ||= pain.clamped || (diffRaw !== '' && +diffRaw !== difficulty[k]);
+      if (pain.cleared && !rm.has(k)) cleared.push(k);
+      edits[k] = { pain: pain.value, note: el.querySelector<HTMLInputElement>('[data-note]')!.value.trim() };
     });
+    if (cleared.length) {
+      if (!(await confirmClearPain())) {
+        for (const k of cleared)
+          bg.querySelector<HTMLInputElement>(`[data-it="${k}"] [data-pain]`)!.value = String(items[k]!.pain);
+        return;
+      }
+      for (const k of cleared) edits[k]!.pain = null;
+    }
     if (rm.size >= items.length) {
       bg.remove();
       return del(null, () => store.deleteSession(s.id)); // plus aucun exercice : on supprime la séance (avec confirmation)
     }
-    const ns = editSession(s, { day, items: edits, remove: [...rm] } as unknown as Parameters<typeof editSession>[1]);
+    // La difficulté n'est pas gérée par editSession : posée avant, sans recalcul du niveau.
+    const rated = {
+      ...s,
+      items: items.map((i, k) => (isNil(difficulty[k]) ? i : { ...i, difficulty: difficulty[k] })),
+    } as SessionRecord;
+    const ns = editSession(rated, {
+      day,
+      items: edits,
+      remove: [...rm],
+    } as unknown as Parameters<typeof editSession>[1]);
     bg.remove();
     await store.saveSession(ns);
     await refresh();
-    toast(t('saved'));
+    savedToast(clamped);
     viewHistory();
   };
 }
@@ -298,11 +332,12 @@ function editJournalSheet(j: JournalEntry | undefined): void {
   bg.querySelector<HTMLElement>('#hc')!.onclick = () => bg.remove();
   bg.querySelector<HTMLElement>('#hs')!.onclick = async () => {
     const v = bg.querySelector<HTMLInputElement>('#jp')!.value;
-    if (v === '') return;
+    if (v === '') return toast(t('histPainEmpty'), 4000); // le journal n'a que la douleur : la supprimer passe par « Supprimer »
+    const pain = painEntry(v, j.pain);
     bg.remove();
-    await store.saveJournal({ ...j, pain: clampPain(+v) });
+    await store.saveJournal({ ...j, pain: pain.value! });
     await refresh();
-    toast(t('saved'));
+    savedToast(pain.clamped);
     viewHistory();
   };
 }
@@ -400,7 +435,8 @@ export function pastSessionSheet(defaultDay?: string, onDone?: () => unknown): v
     const picked = prog.filter((x) => on.has(x.id));
     if (!picked.length) return toast(t('histErrNoEx'), 4000);
     const pv = bg.querySelector<HTMLInputElement>('#pp')!.value;
-    const pain = pv === '' ? null : clampPain(+pv);
+    const entry = painEntry(pv, null);
+    const pain = entry.value;
     const note = bg.querySelector<HTMLInputElement>('#pn')!.value.trim();
     const s = makeManualSession({
       day,
@@ -416,7 +452,7 @@ export function pastSessionSheet(defaultDay?: string, onDone?: () => unknown): v
     bg.remove();
     await store.saveSession(s);
     await refresh();
-    toast(t('saved'));
+    savedToast(entry.clamped);
     state.hist = state.hist || { tab: 'sessions', more: 0 };
     state.hist.tab = 'sessions';
     if (onDone) {

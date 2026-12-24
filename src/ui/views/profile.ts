@@ -1,7 +1,7 @@
 // Écran « Profil » : réglages, accessibilité, coach IA, mode patient / clinicien, sauvegarde et effacement
 // (reprise de www/js/app.js).
 import { t, getLang, locale, LANGS, setAiLang } from '../../../www/js/i18n.js';
-import { tr } from '../components/l10n.ts';
+import { tr, fmtNum } from '../components/l10n.ts';
 import * as store from '../../../www/js/store.js';
 import * as P from '../../../www/js/program.js';
 import { speakRich, cueText } from '../../../www/js/coach.js';
@@ -76,7 +76,7 @@ export function viewProfile(): void {
       <div class="toggle" style="display:block"><span>${t('camDefault')}</span><div class="seg" style="margin-top:8px">${['user', 'environment'].map((v) => `<button data-cam="${v}" aria-pressed="${st.camera === v}" class="${st.camera === v ? 'on' : ''}">${t(v === 'user' ? 'camUser' : 'camEnv')}</button>`).join('')}</div></div>
     </div>
     <h2>${t('settingsA11y')}</h2><div class="list">
-      <div class="toggle" style="display:block"><label for="vrate">${t('voiceRate')} <b class="tnum" id="vrate-v">${(+(st.voiceRate ?? 0) || 1).toFixed(2).replace(/0$/, '')}×</b></label><input type="range" id="vrate" min="0.8" max="1.3" step="0.05" value="${+(st.voiceRate ?? 0) || 1}" style="margin-top:8px"></div>
+      <div class="toggle" style="display:block"><label for="vrate">${t('voiceRate')} <b class="tnum" id="vrate-v">${fmtNum(+(st.voiceRate ?? 0) || 1, 2, 1)}×</b></label><input type="range" id="vrate" min="0.8" max="1.3" step="0.05" value="${+(st.voiceRate ?? 0) || 1}" style="margin-top:8px"></div>
       <div class="toggle" style="display:block"><span>${t('cueLevel')}<br><small class="muted">${t('cueLevelD')}</small></span><div class="seg" style="margin-top:8px">${['all', 'essential'].map((v) => `<button data-cue="${v}" aria-pressed="${(st.cueLevel || 'all') === v}" class="${(st.cueLevel || 'all') === v ? 'on' : ''}">${t(v === 'all' ? 'cueAll' : 'cueEssential')}</button>`).join('')}</div></div>
       <div class="toggle" style="display:block"><span>${t('textSize')}</span><div class="seg" style="margin-top:8px">${[100, 115, 130].map((v) => `<button data-tsize="${v}" aria-pressed="${+(st.textSize ?? 0) === v}" class="${+(st.textSize ?? 0) === v ? 'on' : ''}">${v} %</button>`).join('')}</div></div>
       <div class="toggle"><span>${t('contrast')}<br><small class="muted">${t('contrastD')}</small></span>${sw('contrast', !!st.contrast)}</div>
@@ -104,7 +104,7 @@ export function viewProfile(): void {
       <div class="toggle" style="padding:12px 0 0"><span><span>${t('consentSetting')}</span><br><small class="muted">${t('consentSettingD')}</small></span>${sw('imageConsent', store.imageConsent(st))}</div>
       ${st.geminiKey ? `<button class="btn sm ghost danger" data-a="purgeKey" style="margin-top:12px">${t('purgeKey')}</button>` : ''}
       <div class="toggle" style="padding:12px 0 0"><span><span>${t('sendFrame')}</span><br><small class="muted">${t('sendFrameD')}</small></span>${sw('sendFrame', st.sendFrame)}</div>
-      <div class="toggle" style="padding:12px 0 0"><span><span>${t('liveAI')}</span><br><small class="muted">${t(store.aiKey() ? 'liveAID' : 'liveNeedKey')}</small></span>${sw('liveAI', store.liveAIOn(st))}</div>
+      <div class="toggle" style="padding:12px 0 0"><span><span>${t('liveAI')}</span><br><small class="muted">${t(!store.aiKey() ? 'liveNeedKey' : store.imageConsent(st) ? 'liveAID' : 'liveNoImage')}</small></span>${store.aiKey() ? sw('liveAI', store.liveAIOn(st)) : sw('liveAI', false).replace('<button ', '<button disabled ')}</div>
       <div id="coach-state" data-v2-new class="note" role="status" aria-live="polite" style="margin:8px 0 0"><b>${esc(coachBadgeState().text)}</b></div>
       <button class="btn sm ghost" data-v2-new data-a="voiceTest" style="margin-top:10px">${icon('spark', 16)} ${t('voiceTest')}</button><p class="note" data-v2-new id="voice-test-out" role="status" aria-live="polite" style="margin:6px 0 0"></p>
       <div class="toggle" style="display:block;padding:12px 0 0"><span>${t('aiMode')}<br><small class="muted">${t('aiModeD')}</small></span><div class="seg" style="margin-top:8px">${['precise', 'live'].map((v) => `<button data-aimode="${v}" class="${(st.aiMode || 'precise') === v ? 'on' : ''}">${t(v === 'precise' ? 'aiModePrecise' : 'aiModeLive')}</button>`).join('')}</div></div>
@@ -210,7 +210,7 @@ export function viewProfile(): void {
   );
   const vr = q<HTMLInputElement>('#vrate');
   vr.oninput = () => {
-    q('#vrate-v').textContent = (+vr.value).toFixed(2).replace(/0$/, '') + '×';
+    q('#vrate-v').textContent = fmtNum(+vr.value, 2, 1) + '×';
   };
   vr.onchange = () => {
     store.saveSettings({ voiceRate: store.clampRate(vr.value) });

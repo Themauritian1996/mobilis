@@ -3,6 +3,7 @@
 // domains/clinic/rx.ts.
 import { t, tp, locale, LANGS, langInfo, dowNarrow } from '../../../www/js/i18n.js';
 import { tr } from '../components/l10n.ts';
+import { rxSavedKey } from '../../domains/outcomes/follow-up.ts';
 import { REGIONS as REGION_DATA } from '../../../www/js/data/pathologies.js';
 import { EXERCISES as EXERCISE_DATA, EQUIP as EQUIP_DATA } from '../../../www/js/data/exercises.js';
 import { EQUIP_IDS, missing, alternatives } from '../../../www/js/equip.js';
@@ -864,7 +865,7 @@ export async function viewRxEditor(code?: string | null): Promise<void> {
         return;
       }
       await shareSheet(res.code ?? null, res.link, () => go('#/clinic'), { keyInLink: res.keyInLink ?? false });
-      toast(t('rxCreated'));
+      toast(t(rxSavedKey(code))); // « créé » pour un nouveau programme, « enregistré » après « Ajuster »
     } catch (e) {
       const err = e as { code?: string; message?: string };
       console.warn(e);
