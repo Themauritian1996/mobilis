@@ -55,18 +55,25 @@ export function nextReminderAt(time: string | undefined, now: Date): Date {
   return at(0).getTime() <= now.getTime() + 1000 ? at(1) : at(0); // jour suivant, pas « + 24 h » (changement d'heure)
 }
 
+/** Séance faite ce jour-là : au moins un exercice terminé (un exercice seulement interrompu garde le rappel). */
+export const trainedOn = (
+  sessions: readonly { date: number; items?: readonly { partial?: unknown; [k: string]: unknown }[] }[],
+  day: string,
+): boolean => sessions.some((s) => P.todayKey(s.date) === day && (s.items || []).some((i) => !i.partial));
+
 /**
  * Notifications à planifier : rappels ponctuels pour les 6 prochaines semaines, jour par jour (respecte les jours déplacés,
  * de repos et ajoutés), puis la veille (18 h) de chaque rendez-vous. Replanifiées à chaque ouverture de l'app.
+ * `doneToday` : séance du jour déjà faite, pas de rappel aujourd'hui.
  */
-export function planReminders(prof: ReminderProfile, now: number = Date.now()): LocalNotification[] {
+export function planReminders(prof: ReminderProfile, now: number = Date.now(), doneToday = false): LocalNotification[] {
   const [h, mi] = (prof.remind?.time || '18:00').split(':').map(Number) as [number, number];
   const notifications: LocalNotification[] = [];
   const base = new Date(now);
   base.setHours(0, 0, 0, 0);
   for (let i = 0, n = 0; i < 42 && n < 60; i++) {
     const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i, h, mi);
-    if (d.getTime() <= now || !P.isPlannedDay(prof, P.todayKey(d.getTime()))) continue;
+    if (d.getTime() <= now || (i === 0 && doneToday) || !P.isPlannedDay(prof, P.todayKey(d.getTime()))) continue;
     notifications.push({
       id: 100 + n++,
       title: 'Mobilis',
@@ -112,14 +119,14 @@ export async function clearReminders(): Promise<boolean> {
     return false;
   }
 }
-export async function scheduleReminders(prof: ReminderProfile): Promise<boolean> {
+export async function scheduleReminders(prof: ReminderProfile, doneToday = false): Promise<boolean> {
   if (!store.isNative()) return false;
   try {
     const LocalNotifications = await notificationsApi();
     const perm = await LocalNotifications.requestPermissions();
     if (perm.display !== 'granted') return false;
     await clearReminders();
-    await LocalNotifications.schedule({ notifications: planReminders(prof) });
+    await LocalNotifications.schedule({ notifications: planReminders(prof, Date.now(), doneToday) });
     return true;
   } catch (e) {
     console.warn(e);

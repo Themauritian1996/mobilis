@@ -153,6 +153,16 @@ describe('training (logique pure)', () => {
     expect(Tr.partialItem('squat', 2, sets, [{ id: 'squat', partial: true }], 5)).not.toBeNull();
   });
 
+  it('feedbackReady : chaque question exige un choix, 0 en est un', () => {
+    const f = { pain: null, difficulty: null, checkin: undefined };
+    expect(Tr.feedbackReady(f, false)).toBe(false);
+    expect(Tr.feedbackReady({ ...f, pain: 0 }, false)).toBe(false);
+    expect(Tr.feedbackReady({ ...f, difficulty: 3 }, false)).toBe(false);
+    expect(Tr.feedbackReady({ ...f, pain: 0, difficulty: 3 }, false)).toBe(true);
+    expect(Tr.feedbackReady({ ...f, pain: 0, difficulty: 3 }, true)).toBe(false);
+    expect(Tr.feedbackReady({ pain: 0, difficulty: 3, checkin: 'same' }, true)).toBe(true);
+  });
+
   it('levelToastText : maintien, hausse, baisse, poussée', () => {
     expect(Tr.levelToastText({ level: 4, change: 1 })).toContain('4');
     expect(Tr.levelToastText({ level: 2, change: -1 })).toContain('2');

@@ -127,8 +127,19 @@ export function createLocalRecordsStore(kv: RecordsKv, scope: string): LocalReco
     getOwn: (col, id) => bucket(own, col).get(id),
     async putOwn(entry) {
       const id = String(entry.doc['id']);
-      bucket(own, entry.col).set(id, entry);
-      await kv.set(ownKey(entry.col, id), JSON.stringify(entry));
+      const b = bucket(own, entry.col);
+      const prev = b.get(id);
+      b.set(id, entry);
+      try {
+        await kv.set(ownKey(entry.col, id), JSON.stringify(entry));
+      } catch (e) {
+        // Non enregistré (stockage plein) : ne pas l'afficher comme s'il l'était
+        if (b.get(id) === entry) {
+          if (prev) b.set(id, prev);
+          else b.delete(id);
+        }
+        throw e;
+      }
     },
     async dropOwn(col, id) {
       bucket(own, col).delete(id);

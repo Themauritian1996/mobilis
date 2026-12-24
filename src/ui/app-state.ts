@@ -129,6 +129,7 @@ export function nextExercise(): { id: string; [key: string]: unknown } | null {
 /** Enregistre un correctif du profil (champs libres : le stockage garde tout, un champ à null l'efface). */
 export async function updateProfile(patch: Record<string, unknown>): Promise<Profile> {
   const p = { ...profile(), ...patch } as Profile;
+  if (p['reportShared'] && (patch['shareProgress'] === false || !sharedReport(p))) p['reportShared'] = null;
   await store.saveProfile(p);
   state.data = await store.loadData();
   return p;
@@ -136,8 +137,34 @@ export async function updateProfile(patch: Record<string, unknown>): Promise<Pro
 // Partage automatique du suivi avec le clinicien (si le patient l'a accepté)
 export async function syncProgress(): Promise<void> {
   const p = profile();
-  if (!p?.rxCode || !p.shareProgress || !store.isCloud()) return;
-  await store.pushProgress(p.rxCode, await fullSummary(p, sessions()));
+  if (!p?.rxCode || !p.shareProgress || !store.isCloud()) {
+    store.dropPendingProgress();
+    return;
+  }
+  await store.pushProgress(p.rxCode, { ...(await fullSummary(p, sessions())), ...sharedReport(p) });
+}
+/** Résumé resté sur l'appareil faute de réseau : renvoyé au retour en ligne ou à la prochaine ouverture. */
+export async function resendProgress(): Promise<void> {
+  if (profile() && globalThis.navigator?.onLine !== false && store.progressPending()) await syncProgress();
+}
+try {
+  globalThis.addEventListener?.('online', () => void resendProgress());
+} catch {
+  /* pas de fenêtre (tests) */
+}
+
+/** Dernier rapport que le patient a choisi d'envoyer, tel quel, et le programme (donc le clinicien) destinataire. */
+export interface SharedReport {
+  code: string;
+  part: Record<string, unknown>;
+}
+/**
+ * Le résumé partagé remplace le précédent : le rapport envoyé y est remis tel quel, seulement pour le même programme.
+ * Un rapport rempli mais non envoyé n'y figure jamais. Oublié si le partage est retiré ou le programme changé.
+ */
+export function sharedReport(p: Profile): Record<string, unknown> | null {
+  const r = p['reportShared'] as SharedReport | null | undefined;
+  return r && p.rxCode && r.code === p.rxCode ? r.part : null;
 }
 // Résumé complet : progressSummary + amplitudes (logique pure de domains/outcomes/rom.ts)
 export async function fullSummary(p: Profile, sess: SessionRecord[]): Promise<Record<string, unknown>> {

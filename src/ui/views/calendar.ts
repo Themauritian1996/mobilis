@@ -12,6 +12,7 @@ import {
   clearReminders,
   nextReminderAt,
   scheduleReminders,
+  trainedOn,
   type Appointment,
   type ReminderProfile,
 } from '../../domains/rehab/calendar.ts';
@@ -29,6 +30,7 @@ import { isNil } from '../util.ts';
 const { exceptionPatch } = P;
 const EXERCISES = EXERCISE_DATA as unknown as Record<string, { name: unknown } | undefined>;
 const key: (ts?: number) => string = P.todayKey;
+const doneToday = (): boolean => trainedOn(sessions(), key());
 
 type CalProfile = Profile & ReminderProfile;
 interface DayInfo {
@@ -215,7 +217,7 @@ export function viewCalendar(): void {
         if (!canToggleDay(cur, d)) return toast(t('calLastDay')); // le dernier jour d'entraînement ne se retire pas : on l'explique
         const days: number[] = toggleDay(cur, d);
         await updateProfile({ days, perWeek: days.length });
-        if (remindOn()) await scheduleReminders(profile() as CalProfile);
+        if (remindOn()) await scheduleReminders(profile() as CalProfile, doneToday());
         viewCalendar();
       }),
   );
@@ -227,7 +229,7 @@ export function viewCalendar(): void {
       { date, time: q<HTMLInputElement>('#at')!.value, note: q<HTMLInputElement>('#an')!.value.trim() },
     ];
     await updateProfile({ appointments: list });
-    if (remindOn()) await scheduleReminders(profile() as CalProfile);
+    if (remindOn()) await scheduleReminders(profile() as CalProfile, doneToday());
     C.sel = date;
     toast(t('apptAdded'));
     viewCalendar();
@@ -238,14 +240,14 @@ export function viewCalendar(): void {
         await updateProfile({
           appointments: removeAt((profile() as CalProfile).appointments || [], +(b.dataset['del'] ?? 0)),
         });
-        if (remindOn()) await scheduleReminders(profile() as CalProfile);
+        if (remindOn()) await scheduleReminders(profile() as CalProfile, doneToday());
         toast(t('saved'));
         viewCalendar();
       }),
   );
   const apply = async (op: string, to?: string): Promise<void> => {
     await updateProfile({ ...exceptionPatch(profile() ?? {}, op, C.sel as string, to) });
-    if (remindOn()) await scheduleReminders(profile() as CalProfile);
+    if (remindOn()) await scheduleReminders(profile() as CalProfile, doneToday());
     toast(t('saved'));
     viewCalendar();
   };
@@ -295,7 +297,7 @@ export function viewCalendar(): void {
     rem.onclick = async () => {
       const on = !remind.on;
       const p = await updateProfile({ remind: { ...remind, on } });
-      const ok = on ? await scheduleReminders(p as CalProfile) : await clearReminders();
+      const ok = on ? await scheduleReminders(p as CalProfile, doneToday()) : await clearReminders();
       if (on && !ok) {
         await updateProfile({ remind: { ...remind, on: false } });
         toast(t('notifDenied'), 4000);
@@ -306,7 +308,7 @@ export function viewCalendar(): void {
   if (rt)
     rt.onchange = async () => {
       const p = (await updateProfile({ remind: { ...remind, time: rt.value || '18:00' } })) as CalProfile;
-      if (p.remind?.on) await scheduleReminders(p);
+      if (p.remind?.on) await scheduleReminders(p, doneToday());
       armWebReminder();
       toast(t('saved'));
     };
@@ -361,7 +363,7 @@ export function armWebReminder(): void {
   wrTimer = setTimeout(
     async () => {
       const p = profile();
-      if (p && P.isPlannedDay(p, key()) && !sessions().some((x) => key(x.date) === key())) {
+      if (p && P.isPlannedDay(p, key()) && !doneToday()) {
         const opts = { body: t('remindBody'), icon: 'icons/icon-192.png', tag: 'mobilis-daily' };
         try {
           const reg = await navigator.serviceWorker?.getRegistration?.();
@@ -386,17 +388,19 @@ if (typeof document !== 'undefined')
   });
 
 // ---------- Rappels (APK) ----------
-// Les rappels sont ponctuels (6 semaines) : on les replanifie une fois par jour à l'ouverture de l'app
+// Les rappels sont ponctuels (6 semaines) : on les replanifie une fois par jour à l'ouverture de l'app, et dès que la
+// séance du jour est enregistrée (ou supprimée), pour ne pas rappeler une séance déjà faite.
 export function refreshReminders(prof?: CalProfile | null): void {
   armWebReminder();
   if (!prof?.remind?.on || !store.isNative()) return;
   try {
-    if (localStorage.getItem('mobilis.remindDay') === P.todayKey()) return;
-    localStorage.setItem('mobilis.remindDay', P.todayKey());
+    const stamp = P.todayKey() + (doneToday() ? ':done' : '');
+    if (localStorage.getItem('mobilis.remindDay') === stamp) return;
+    localStorage.setItem('mobilis.remindDay', stamp);
   } catch {
     /* stockage indisponible : on replanifie quand même */
   }
-  void scheduleReminders(prof);
+  void scheduleReminders(prof, doneToday());
 }
 
 // ---------- Export agenda (.ics) pour le site web ----------
