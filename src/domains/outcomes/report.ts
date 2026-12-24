@@ -130,8 +130,10 @@ export function buildReportData(
     today = dayKey(now);
   let planned = 0,
     hit = 0;
-  for (let d = new Date(from); ; d = new Date(d.getTime() + DAY)) {
-    const k = dayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12).getTime());
+  // Jours de calendrier (midi local) : ajouter 24 h saute ou répète un jour aux changements d'heure.
+  const day0 = new Date(from);
+  for (let n = 0; ; n++) {
+    const k = dayKey(new Date(day0.getFullYear(), day0.getMonth(), day0.getDate() + n, 12).getTime());
     if (k > toK) break;
     if (k >= fromK && P.isPlannedDay(prof, k)) {
       if (doneDays.has(k)) {
