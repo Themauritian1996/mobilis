@@ -130,6 +130,9 @@ export function createLegacyCloudRepo(load: FirebaseLoader): LegacyCloudRepo {
       const snap = await m.getDoc(m.doc(db, 'users', uid));
       const user = snap.exists() ? snap.data() : null;
       const qs = await m.getDocs(m.query(m.collection(db, 'users', uid, 'sessions'), m.orderBy('date')));
+      // Liste vide « hors ligne » : ne jamais la prendre pour « tout supprimé »
+      if (qs.metadata?.fromCache)
+        throw Object.assign(new Error('Séances illisibles hors ligne'), { code: 'unavailable' });
       return { user, sessions: qs.docs.map((d) => d.data()) };
     },
     async mergeUser(uid, patch) {

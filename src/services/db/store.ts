@@ -231,6 +231,7 @@ async function sendUser(uid: string, c: Cache): Promise<void> {
   if (readPending(uid).profile) {
     const d = await cloud.readUserDoc(uid); // illisible : rien n'est envoyé, le profil reste en attente
     if (c !== cache || user?.uid !== uid) return;
+    if (!d && LS.get<boolean>(SEEN + uid, false)) return forgetDeleted(uid);
     adoptConsent(uid, c, c.profile, d);
   }
   const p = readPending(uid);
@@ -242,6 +243,7 @@ async function sendUser(uid: string, c: Cache): Promise<void> {
   if (p.journal) Object.assign(patch, { journal: c.journal, journalAt: p.journal });
   if (!Object.keys(patch).length) return;
   await cloud.mergeUser(uid, patch);
+  LS.set(SEEN + uid, true);
   editPending(uid, (q) => {
     for (const f of ['profile', 'journal'] as const) if (p[f] && q[f] === p[f]) Reflect.deleteProperty(q, f);
   });
@@ -291,7 +293,7 @@ try {
 }
 
 /** Copie en ligne + modifications de l'appareil pas encore envoyées (elles ne sont jamais écrasées). */
-function mergeRemote(c: Cache, d: CloudDoc | null, remote: CloudDoc[], p: Pending): void {
+function mergeRemote(c: Cache, d: CloudDoc | null, remote: CloudDoc[], p: Pending, tracked: boolean): void {
   if (d) {
     const online: StoredData = {
       profile: (d['profile'] as StoredProfile) || null,
@@ -316,7 +318,8 @@ function mergeRemote(c: Cache, d: CloudDoc | null, remote: CloudDoc[], p: Pendin
       p.journal = stamp();
     }
   }
-  if (remote.length) {
+  // Liste en ligne vide : « tout supprimé ailleurs » seulement si cet appareil note ses envois (sinon : jamais envoyé)
+  if (remote.length || (tracked && d)) {
     const byId = new Map(remote.map((s) => [String(s['id']), s as unknown as StoredSession]));
     for (const id of Object.keys(p.del)) byId.delete(id);
     for (const s of c.sessions) if (p.put[String(s.id)]) byId.set(String(s.id), s);
@@ -331,6 +334,8 @@ const onlineCodes = (d: CloudDoc | null): unknown[] => [
 ];
 
 const TRACKED = 'mobilis.tracked.';
+/** Le document en ligne du compte a déjà été vu depuis cet appareil : s'il disparaît, le compte a été supprimé ailleurs. */
+const SEEN = 'mobilis.seen.';
 /**
  * Première ouverture en 2.1 : les versions précédentes ne notaient pas les séances non envoyées. À chaque lecture elles
  * remplaçaient la copie locale par celle en ligne : une séance présente seulement ici vient donc d'être faite hors ligne.
@@ -366,9 +371,16 @@ async function readData(): Promise<Cache> {
       const { user: d, sessions: remote } = await cloud.readUser(uid);
       if (k !== key()) return loadData(); // compte changé pendant la lecture : jamais les données de l'autre compte
       rememberShared(uid, onlineCodes(d));
+      const tracked = LS.get<boolean>(TRACKED + uid, false);
+      // Ni profil ni séance en ligne : compte supprimé depuis un autre appareil, sauf nouveau compte pas encore envoyé
+      if (!d && !remote.length && (LS.get<boolean>(SEEN + uid, false) || (!tracked && !hasUnsent(uid)))) {
+        forgetDeleted(uid);
+        return migrated(c);
+      }
+      if (d) LS.set(SEEN + uid, true);
       keepUnsentBefore21(uid, c, remote);
       const before = c.profile;
-      editPending(uid, (p) => mergeRemote(c, d, remote, p));
+      editPending(uid, (p) => mergeRemote(c, d, remote, p, tracked));
       if (adoptConsent(uid, c, before, d)) editPending(uid, (p) => void (p.profile ??= stamp()));
       withdrawIfNeeded(uid, before, c.profile); // retiré ou changé sur un autre appareil (peut-être resté en 2.0)
       LS.set(k, c);
@@ -377,12 +389,27 @@ async function readData(): Promise<Cache> {
       console.warn('Lecture Firestore impossible, cache local utilisé', e);
     }
   }
-  // Anciens profils / séances : champs manquants complétés (rien n'est supprimé)
+  migrated(c);
+  void sendPending();
+  return c;
+}
+/** Anciens profils / séances : champs manquants complétés (rien n'est supprimé). */
+function migrated(c: Cache): Cache {
   c.profile = migrateProfile(c.profile);
   c.sessions = migrateSessions(c.sessions);
   c.journal = migrateJournal(c.journal);
-  void sendPending();
   return c;
+}
+const hasUnsent = (uid: string): boolean => LS.get<Pending | null>(PENDING + uid, null) !== null;
+/** Compte supprimé ailleurs : la copie de cet appareil n'est jamais renvoyée d'elle-même (retraits de partage : oui). */
+function forgetDeleted(uid: string): void {
+  editPending(uid, (p) => {
+    p.put = {};
+    p.del = {};
+    for (const f of ['profile', 'journal', 'progress'] as const) Reflect.deleteProperty(p, f);
+  });
+  LS.set(TRACKED + uid, true);
+  LS.del(SEEN + uid);
 }
 /**
  * Données prêtes à être modifiées, ou null s'il faut d'abord les lire (jamais un cache vide ou à moitié lu, qui
@@ -477,6 +504,7 @@ export function eraseLocal(): void {
     LS.del(PENDING + user.uid);
     LS.del(TRACKED + user.uid);
     LS.del(SHARED + user.uid);
+    LS.del(SEEN + user.uid);
   }
   try {
     sessionStorage.removeItem('mobilis.rxCheck');
@@ -736,6 +764,7 @@ export async function pushProgress(
     const c = cache;
     const d = await cloud.readUserDoc(uid);
     if (!c || c !== cache || !current()) return;
+    if (!d && LS.get<boolean>(SEEN + uid, false)) return forgetDeleted(uid);
     if (adoptConsent(uid, c, c.profile, d)) await pushUser('profile');
     const online = d?.['profile'] as StoredProfile | undefined;
     const elsewhere = !!online && !readPending(uid).profile && cleanCode(online.rxCode) !== cleanCode(code);

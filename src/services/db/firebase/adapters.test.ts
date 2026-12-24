@@ -181,6 +181,13 @@ describe('adaptateur Firestore (SDK simulé)', () => {
     expect(f.store.get('rx/ABC234/progress/u1')).toMatchObject({ rom: [{ t: 'x' }] });
   });
 
+  it('liste des séances venant de la mémoire (connexion perdue) : erreur réseau, pas « aucune séance »', async () => {
+    const f = fakeSdk();
+    const sdk = { ...f.sdk, getDocs: async () => ({ docs: [], metadata: { fromCache: true } }) };
+    const repo = createLegacyCloudRepo(createFirebaseLoader(config, async () => sdk));
+    await expect(repo.readUser('u1')).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
   it('partage retiré : suivi et demande v2 supprimés ; suppression du compte : tous les programmes déjà partagés', async () => {
     const f = fakeSdk();
     const repo = createLegacyCloudRepo(createFirebaseLoader(config, async () => f.sdk));

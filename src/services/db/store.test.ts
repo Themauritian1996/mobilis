@@ -168,6 +168,75 @@ describe('store : hors ligne puis en ligne', () => {
   });
 });
 
+describe('store : supprimé depuis un autre appareil', () => {
+  const copy20 = { profile: { role: 'patient', name: 'x' }, sessions: [ses('a', 1), ses('b', 2)], journal: [] };
+
+  it('compte supprimé ailleurs, copie laissée par la 2.0 : rien n’est renvoyé', async () => {
+    mem.set('mobilis.data.u1', JSON.stringify(copy20));
+    for (let i = 0; i < 2; i++) {
+      await start('u1');
+      await settled();
+      expect(net.users.size).toBe(0);
+      expect(net.sessions.get('u1')!.size).toBe(0);
+    }
+  });
+
+  it('compte supprimé ailleurs, modifications en attente ici : abandonnées, même app restée ouverte', async () => {
+    await start('u1');
+    await S.saveProfile({ role: 'patient' });
+    net.mode = 'fail';
+    await S.saveSession(ses('a'));
+    await S.saveProfile({ role: 'patient', days: [1] });
+    net.mode = 'ok';
+    net.users.clear();
+    await start('u1');
+    await settled();
+    expect(net.users.size).toBe(0);
+    expect(net.sessions.get('u1')!.size).toBe(0);
+    // Resté ouvert
+    await S.saveProfile({ role: 'patient' });
+    expect(net.users.size).toBe(1); // choix explicite ici après la suppression : le compte resert
+    net.users.clear();
+    await S.saveProfile({ role: 'patient', days: [2] });
+    expect(net.users.size).toBe(0);
+  });
+
+  it('nouveau compte jamais envoyé (hors ligne) : gardé et envoyé', async () => {
+    net.gate = Promise.reject(new Error('unavailable'));
+    net.gate.catch(() => undefined);
+    net.mode = 'fail';
+    await start('u1');
+    await S.saveProfile({ role: 'patient', name: 'Neuf' });
+    await S.saveSession(ses('a'));
+    net.gate = null;
+    net.mode = 'ok';
+    await start('u1');
+    await settled();
+    expect(net.users.get('u1')).toMatchObject({ profile: { name: 'Neuf' } });
+    expect(net.sessions.get('u1')!.has('a')).toBe(true);
+  });
+
+  it('dernière séance supprimée ailleurs : elle disparaît ici ; une séance pas encore envoyée reste', async () => {
+    await start('u1');
+    await S.saveProfile({ role: 'patient' });
+    await S.saveSession(ses('a'));
+    net.sessions.get('u1')!.clear();
+    expect((await start('u1')).sessions).toEqual([]);
+    net.mode = 'fail';
+    await S.saveSession(ses('b'));
+    net.mode = 'ok';
+    expect((await start('u1')).sessions.map((s) => s.id)).toEqual(['b']);
+  });
+
+  it('séances jamais envoyées par la 2.0, aucune en ligne : gardées', async () => {
+    net.users.set('u1', { profile: { role: 'patient' }, updated: 1 });
+    mem.set('mobilis.data.u1', JSON.stringify(copy20));
+    expect((await start('u1')).sessions.map((s) => s.id)).toEqual(['a', 'b']);
+    await settled();
+    expect(net.sessions.get('u1')!.size).toBe(2);
+  });
+});
+
 describe('store : deux appareils', () => {
   /** Change d'appareil : chacun garde son propre stockage. */
   const disks = new Map<string, [string, string][]>();
