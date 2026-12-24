@@ -181,6 +181,18 @@ describe('store : supprimé depuis un autre appareil', () => {
     }
   });
 
+  it('rien en ligne mais séances de la 2.0 ici : jamais effacées quand le compte resert', async () => {
+    mem.set('mobilis.data.u1', JSON.stringify(copy20));
+    await start('u1');
+    await S.saveSession(ses('c', 3));
+    await S.saveProfile({ role: 'patient', name: 'x', days: [1] });
+    await settled();
+    const d = await start('u1');
+    await settled();
+    expect(d.sessions.map((x) => x.id)).toEqual(['a', 'b', 'c']);
+    expect([...net.sessions.get('u1')!.keys()].sort()).toEqual(['a', 'b', 'c']);
+  });
+
   it('compte supprimé ailleurs, modifications en attente ici : abandonnées, même app restée ouverte', async () => {
     await start('u1');
     await S.saveProfile({ role: 'patient' });
@@ -272,6 +284,27 @@ describe('store : deux appareils', () => {
     expect(d.journal).toHaveLength(1);
     expect(net.users.get('u1')).toMatchObject({ profile: { shareProgress: false, levels: { squat: 1 } } });
   });
+
+  it.each(['resté ouvert', 'hors ligne'])(
+    'partage refusé au programme 1 puis accepté au programme 2 sur B ; A %s : jamais accepté pour le programme 1',
+    async (how) => {
+      await S.saveProfile({ ...S.cachedProfile(), shareProgress: false });
+      const stale = S;
+      if (how === 'hors ligne') {
+        net.mode = 'fail';
+        await S.saveProfile({ ...S.cachedProfile(), days: [1] });
+        net.mode = 'ok';
+      }
+      await on('B');
+      await S.saveProfile({ ...S.cachedProfile(), rxCode: 'XYZ789', shareProgress: true });
+      expect(net.users.get('u1')).toMatchObject({ profile: { rxCode: 'XYZ789', shareProgress: true } });
+      if (how === 'hors ligne') await on('A');
+      else await stale.saveProfile({ ...stale.cachedProfile(), days: [1] });
+      for (const p of [net.users.get('u1')!['profile'], (how === 'hors ligne' ? S : stale).cachedProfile()] as Doc[])
+        if (p['rxCode'] === 'ABC234') expect(p['shareProgress']).toBe(false);
+        else expect(p).toMatchObject({ rxCode: 'XYZ789', shareProgress: true });
+    },
+  );
 
   it('A resté ouvert avec un ancien profil : son enregistrement ne rétablit pas le partage coupé sur B', async () => {
     const stale = S;

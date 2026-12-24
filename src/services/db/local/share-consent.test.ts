@@ -38,4 +38,17 @@ describe('consentement au partage entre appareils', () => {
       reportShared: null,
     });
   });
+  it('accord donné pour un autre programme : ne vaut pas pour celui de cet appareil ; un refus vaut toujours', () => {
+    const stale = { ...p(false, 10), rxCode: 'AAA234' };
+    const d = {
+      profile: { ...p(true, 20), rxCode: 'BBB234', shareCode: 'BBB234' },
+      consent: { share: true, at: 20, code: 'BBB234' },
+    };
+    expect(withConsent(stale, resolveConsent(stale, d))).toMatchObject({ rxCode: 'AAA234', shareProgress: false });
+    const same = { ...stale, rxCode: 'bbb-234' };
+    expect(withConsent(same, resolveConsent(same, d))).toMatchObject({ shareProgress: true });
+    const no = { profile: p(false, 20), consent: { share: false, at: 20, code: 'BBB234' } };
+    const sharing = { ...p(true, 10), rxCode: 'AAA234' };
+    expect(withConsent(sharing, resolveConsent(sharing, no))).toMatchObject({ shareProgress: false });
+  });
 });

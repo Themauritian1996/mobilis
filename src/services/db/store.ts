@@ -238,8 +238,12 @@ async function sendUser(uid: string, c: Cache): Promise<void> {
   const p = readPending(uid);
   const patch: CloudDoc = {};
   if (p.profile) {
-    const { on, at } = consentOf(c.profile);
-    Object.assign(patch, { profile: c.profile, profileAt: p.profile, consent: { share: on, at } });
+    const { on, at, code } = consentOf(c.profile);
+    Object.assign(patch, {
+      profile: c.profile,
+      profileAt: p.profile,
+      consent: { share: on, at, ...(code ? { code } : {}) },
+    });
   }
   if (p.journal) Object.assign(patch, { journal: c.journal, journalAt: p.journal });
   if (!Object.keys(patch).length) return;
@@ -373,11 +377,16 @@ async function readData(): Promise<Cache> {
       if (k !== key()) return loadData(); // compte changé pendant la lecture : jamais les données de l'autre compte
       rememberShared(uid, onlineCodes(d));
       const tracked = LS.get<boolean>(TRACKED + uid, false);
-      // Ni profil ni séance en ligne : compte supprimé depuis un autre appareil, sauf nouveau compte pas encore envoyé
-      if (!d && !remote.length && (LS.get<boolean>(SEEN + uid, false) || (!tracked && !hasUnsent(uid)))) {
+      // Ni profil ni séance en ligne, alors que le compte y a déjà été vu d'ici : supprimé depuis un autre appareil
+      if (!d && !remote.length && LS.get<boolean>(SEEN + uid, false)) {
         forgetDeleted(uid);
         return migrated(c);
       }
+      // Même chose sans l'avoir vu (copie laissée par la 2.0) : supprimé ailleurs, ou jamais arrivé en ligne ? Impossible à
+      // savoir. Rien n'est envoyé, rien n'est effacé et rien n'est marqué : les séances partiront avec la prochaine
+      // utilisation réelle du compte (keepUnsentBefore21).
+      const local = !!c.profile || c.sessions.length > 0 || c.journal.length > 0;
+      if (!d && !remote.length && local && !tracked && !hasUnsent(uid)) return migrated(c);
       if (d) LS.set(SEEN + uid, true);
       keepUnsentBefore21(uid, c, remote);
       const before = c.profile;
@@ -425,7 +434,7 @@ function datedConsent(prev: StoredProfile | null, next: StoredProfile): StoredPr
   if (prev && b.at < a.at) return withConsent(next, a);
   const moved = cleanCode(prev?.rxCode) !== cleanCode(next.rxCode);
   if (a.on === b.on && !(moved && b.on)) return next;
-  return { ...next, shareAt: stamp() };
+  return { ...next, shareAt: stamp(), shareCode: next.rxCode ?? null };
 }
 function setProfile(c: Cache, profile: StoredProfile | null): void {
   const prev = c.profile;
