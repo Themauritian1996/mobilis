@@ -240,7 +240,8 @@ export const swappedFrom = (profile: Profile, id: string): string | null =>
 export function levelOf(profile: Profile, id: string): number {
   const pe = protocolActive(profile) ? protocolEntry(profile, id) : null;
   const lv = profile.levels?.[id] ?? pe?.level ?? profile.baseLevel ?? startLevel(profile.irritability);
-  return pe?.maxLevel ? Math.min(lv, pe.maxLevel) : lv; // phase protégée : niveau plafonné
+  const top = profile.maxLevel?.[id] || pe?.maxLevel; // plafond du clinicien, sinon de la phase protégée
+  return top ? Math.min(lv, top) : lv;
 }
 
 // Réglages du patient avant la séance : pour aujourd'hui seulement (todayOver) ou permanents (doseOver)
@@ -381,7 +382,15 @@ export function adjustLevel(
   let up = false;
   if (d <= 2 && okQ(q) && calm(item)) {
     const p = prior.slice(-1)[0];
-    up = !!p && (p.difficulty as number) <= 2 && calm(p) && okQ(itemQuality(p)) && fullEnough(p) && fullEnough(item);
+    // Difficulté non saisie (séance ajoutée à la main) : ce n'est pas « facile »
+    up =
+      !!p &&
+      typeof p.difficulty === 'number' &&
+      p.difficulty <= 2 &&
+      calm(p) &&
+      okQ(itemQuality(p)) &&
+      fullEnough(p) &&
+      fullEnough(item);
   } else if (d === 3 && okQ(q) && calm(item)) {
     const p = prior.slice(-2);
     up =
