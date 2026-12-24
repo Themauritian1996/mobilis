@@ -17,8 +17,14 @@ import {
 export const pathologyById = (id: string | undefined): PathologyDef | undefined => PATHOLOGIES.find((p) => p.id === id);
 const DAY = 86400000;
 
+/** Numéro du jour local (jours entiers) : sans effet de l'heure ni des changements d'heure. */
+const dayNumber = (ts: number): number => {
+  const d = new Date(ts);
+  return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY);
+};
+// Semaine du programme : change à minuit (jours du calendrier), pas à l'heure où le programme a été créé
 export function weekNumber(profile: Pick<Profile, 'startDate'>, now: number = Date.now()): number {
-  return Math.max(1, Math.floor((now - (profile.startDate || now)) / (7 * DAY)) + 1);
+  return Math.max(1, Math.floor((dayNumber(now) - dayNumber(profile.startDate || now)) / 7) + 1);
 }
 export function calendarPhase(week: number): 1 | 2 | 3 {
   return week <= 2 ? 1 : week <= 6 ? 2 : 3;
@@ -405,6 +411,12 @@ export function adjustLevel(
   return { level: cur, change: 0, reason: 'steady' };
 }
 
+/** Phase déjà changée par la revue dans les 7 derniers jours (`phaseAt`) : une seule phase à la fois, puis une semaine de suivi. */
+const phaseSettling = (profile: Profile, now: number): boolean => {
+  const at = typeof profile['phaseAt'] === 'number' ? profile['phaseAt'] : 0;
+  return at > 0 && at >= (profile.rxAt || 0) && at >= (profile.startDate || 0) && dayNumber(now) - dayNumber(at) < 7;
+};
+
 export interface WeeklyReview {
   week: number;
   phase: number;
@@ -416,16 +428,11 @@ export function weeklyReview(profile: Profile, sessions: readonly Session[], now
   if (pst) return { week: pst.week, phase: Math.min(3, pst.phaseIndex + 1), protocol: true }; // le protocole est piloté par la date de chirurgie
   const week = weekNumber(profile, now);
   if (profile.lockPhase) return { week, phase: profile.phase || 1 };
+  if (phaseSettling(profile, now)) return { week, phase: profile.phase || 1 };
   const target = calendarPhase(week);
   const path = pathologyById(profile.pathology);
   const last7 = sessions.filter((s) => now - s.date < 7 * DAY);
   const pains = last7
-/** Phase déjà changée par la revue dans les 7 derniers jours (`phaseAt`) : une seule phase à la fois, puis une semaine de suivi. */
-const phaseSettling = (profile: Profile, now: number): boolean => {
-  const at = typeof profile['phaseAt'] === 'number' ? profile['phaseAt'] : 0;
-  return at > 0 && at >= (profile.rxAt || 0) && at >= (profile.startDate || 0) && dayNumber(now) - dayNumber(at) < 7;
-};
-
     .flatMap((s) => s.items.map((i) => i.pain))
     .filter((x): x is number => x !== undefined && x !== null);
   const painMax = path?.painMax ?? 4;
@@ -437,7 +444,6 @@ const phaseSettling = (profile: Profile, now: number): boolean => {
 }
 
 export interface NextPhaseInfo {
-  if (phaseSettling(profile, now)) return { week, phase: profile.phase || 1 };
   done: boolean;
   protocol?: boolean;
   phase?: number;
@@ -504,10 +510,14 @@ export function weeklyStats(profile: Profile | null | undefined, sessions: reado
   const out: { week: number; sessions: number; pain: number[]; quality: number[]; difficulty: number[] }[] = [];
   const res: WeekRow[] = [];
   if (!profile?.startDate) return res;
+  const days = new Set<string>();
   for (const s of sessions) {
+    if (dayNumber(s.date) < dayNumber(profile.startDate)) continue; // programme précédent : pas dans la semaine 1 du nouveau
     const w = weekNumber(profile, s.date);
     const row = out[w - 1] || (out[w - 1] = { week: w, sessions: 0, pain: [], quality: [], difficulty: [] });
-    row.sessions++;
+    // Prévu = jours par semaine : deux séances le même jour ne comptent qu'une fois
+    if (!days.has(todayKey(s.date))) row.sessions++;
+    days.add(todayKey(s.date));
     for (const i of s.items) {
       if (i.pain !== undefined && i.pain !== null) row.pain.push(i.pain);
       if (i.difficulty !== undefined && i.difficulty !== null) row.difficulty.push(i.difficulty);
@@ -635,7 +645,7 @@ export function monthAdherence(
 
 // Résumé partagé avec le clinicien (aucune vidéo, aucune donnée inutile)
 export function progressSummary(profile: Profile, sessions: readonly Session[], now: number = Date.now()) {
-  const last7 = sessions.filter((s) => now - s.date < 7 * DAY);
+  const last7 = sessions.filter((s) => dayNumber(now) - dayNumber(s.date) < 7);
   const pains = last7
     .flatMap((s) => s.items.map((i) => i.pain))
     .filter((x): x is number => x !== undefined && x !== null);
@@ -646,17 +656,21 @@ export function progressSummary(profile: Profile, sessions: readonly Session[], 
     name: profile.name || '',
     week: weekNumber(profile, now),
     phase: profile.phase || 1,
-    sessions7: last7.length,
+    sessions7: new Set(last7.map((s) => todayKey(s.date))).size,
     planned: plannedPerWeek(profile),
     pain7: pains.length ? +(avg(pains) as number).toFixed(1) : null,
     quality7: qs.length ? Math.round((avg(qs) as number) * 100) : null,
     levels: profile.levels || {},
     flare: inFlare(profile, now),
     ex: exerciseSummary(profile, sessions),
-    last: sessions
-      .slice(-5)
-      .reverse()
-      .map((s) => ({ date: s.date, n: s.items.length, pain: avg(s.items.map((i) => i.pain) as number[]) })),
+    last: [...sessions]
+      .sort((a, b) => b.date - a.date)
+      .slice(0, 5)
+      .map((s) => ({
+        date: s.date,
+        n: s.items.length,
+        pain: avg(s.items.map((i) => i.pain).filter((x): x is number => typeof x === 'number')),
+      })),
     notes: recentNotes(sessions, 5),
     ...promSummary(profile),
     ...protocolSummary(profile, now),
