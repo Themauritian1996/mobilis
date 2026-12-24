@@ -63,7 +63,7 @@
 .rom-sidebig.plain { border-color: rgba(255, 255, 255, .5); }
 .rom-sidebig.compact { top: calc(104px + env(safe-area-inset-top, 0px)); bottom: auto; inset-inline: auto; inset-inline-start: 12px; margin: 0; width: auto; padding: 6px 14px; border-width: 2px; border-radius: 999px; }
 .rom-sidebig.compact b { font-size: 1.15rem; }
-.rom-sidechip { display: inline-block; padding: 6px 14px; border-radius: 999px; font-weight: 800; font-size: 1.05rem; letter-spacing: .01em; color: #fff; background: var(--sc, #444); text-shadow: 0 1px 1px rgba(0, 0, 0, .45); }
+.rom-sidechip { display: inline-block; padding: 6px 14px; border-radius: 999px; font-weight: 800; font-size: 1.05rem; letter-spacing: .01em; color: #fff; background: #444; background: color-mix(in srgb, var(--sc, #444) 55%, #000); text-shadow: 0 1px 1px rgba(0, 0, 0, .45); }
 .rom-or { color: var(--ink); }
 .train .place.rstart { top: calc(84px + env(safe-area-inset-top, 0px)); }
 .rstart .place-txt { font-size: 1.1rem; }
@@ -76,3 +76,11 @@
 .rstart .place-btns .btn { min-height: 44px; }
 .rstart[data-state="bad"] { border-color: var(--hud-warn); }
 @media (max-height: 640px) { .rom-sidebig { bottom: 84px; padding: 6px 12px; } .rom-sidebig span { font-size: .85rem; } }
+
+/* Dates des graphiques : placées de gauche à droite, aussi en arabe (sinon coupées aux bords) */
+.rom-chart { direction: ltr; }
+/* La fiche de préparation s'arrête sous le titre, y compris en texte agrandi */
+.train.rom .setup { max-height: calc(100% - 122px); }
+:root[data-text-size] .train.rom .setup { max-height: calc(100% - 148px); }
+:root[data-text-size] .train:not(.rom) .setup { max-height: calc(100% - 190px); }
+.train.rom .setup [data-r="go"] { position: sticky; bottom: -16px; z-index: 2; box-shadow: 0 -12px 16px var(--surface); }
