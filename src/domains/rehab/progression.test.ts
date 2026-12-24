@@ -1,6 +1,6 @@
 // Suivi 2.1 : règles de progression appliquées une seule fois, avec les plafonds du clinicien.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { adjustLevel, levelOf, todaysProgram } from './program.ts';
+import { adjustLevel, levelOf, painLimit, progressSummary, todaysProgram } from './program.ts';
 import type * as Training from './training.ts';
 import type { Profile, Session, SessionItem } from './types.ts';
 
@@ -104,5 +104,19 @@ describe('niveau maximal du clinicien', () => {
     const p = prof({ levels: { [ID]: 5 }, maxLevel: { [ID]: 3 } });
     expect(levelOf(p, ID)).toBe(3);
     expect(todaysProgram(p)[0]!.level).toBe(3);
+  });
+});
+
+describe('limite de douleur post-op', () => {
+  it('une seule valeur : affichée, appliquée à la progression et partagée avec le clinicien', () => {
+    const d = new Date();
+    const surgeryDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const p = prof({ pathology: 'oa_knee', protocol: { id: 'tka', surgeryDate } });
+    const max = painLimit(p);
+    const hurt = (pain: number): SessionItem => ({ id: ID, ts: Date.now(), pain, difficulty: 3, sets: [] });
+    expect(adjustLevel(p, hurt(max), []).reason).not.toBe('pain');
+    expect(adjustLevel(p, hurt(max + 1), []).reason).toBe('pain');
+    expect(progressSummary(p, [])).toMatchObject({ protocol: { painMax: max } });
+    expect(painLimit(prof({ protocol: null }))).toBe(4);
   });
 });

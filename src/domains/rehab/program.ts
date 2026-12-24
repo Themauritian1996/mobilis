@@ -350,6 +350,10 @@ export function lastItem(
   return best;
 }
 
+/** Limite de douleur en vigueur : celle de la phase post-op, sinon de la pathologie. Même valeur affichée et appliquée. */
+export const painLimit = (profile: Profile, now: number = Date.now()): number =>
+  protocolStatus(profile, now)?.painMax ?? pathologyById(profile.pathology)?.painMax ?? 4;
+
 // Règle de progression après chaque exercice (échelle de difficulté 1 très facile … 5 trop difficile)
 // reason : pain | hard | easy | steady | locked | max | flare
 export interface LevelAdjustment {
@@ -363,9 +367,8 @@ export function adjustLevel(
   sessions: readonly Session[],
   checkin?: string | null,
 ): LevelAdjustment {
-  const path = pathologyById(profile.pathology);
   const pst = protocolStatus(profile);
-  const painMax = pst ? pst.painMax : (path?.painMax ?? 4);
+  const painMax = painLimit(profile);
   const cur = levelOf(profile, item.id);
   const pEntry = pst ? protocolEntry(profile, item.id) : null;
   const cap = Math.max(1, Math.min(5, profile.maxLevel?.[item.id] ?? pEntry?.maxLevel ?? 5));
@@ -693,6 +696,7 @@ function protocolSummary(profile: Profile, now: number): Record<string, unknown>
       criteriaConfirmed: st.criteriaConfirmed,
       nextPhaseInWeeks: st.nextPhaseInWeeks,
       preop: st.preop,
+      painMax: st.painMax,
     },
   };
 }

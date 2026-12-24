@@ -378,12 +378,18 @@ export interface WatchedPatient {
   pain7?: number | null;
   planned?: number;
   sessions7: number;
+  protocol?: { painMax?: number };
 }
+/** Limite de douleur d'un patient suivi : celle de sa phase post-op (partagée), sinon de la pathologie du programme. */
+export const patientPainMax = (
+  rx: { pathology?: string | null | undefined },
+  p: Pick<WatchedPatient, 'protocol'>,
+): number | null => p.protocol?.painMax ?? pathologyOf(rx.pathology)?.painMax ?? null;
 export function watchCount(
   list: readonly { pathology?: string | null; patients?: readonly WatchedPatient[] }[],
 ): number {
   return list
-    .flatMap((rx) => (rx.patients || []).map((p) => ({ p, max: pathologyOf(rx.pathology)?.painMax ?? 4 })))
+    .flatMap((rx) => (rx.patients || []).map((p) => ({ p, max: patientPainMax(rx, p) ?? 4 })))
     .filter(
       ({ p, max }) =>
         p.flare ||
