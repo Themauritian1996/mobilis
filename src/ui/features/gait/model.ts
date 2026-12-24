@@ -196,6 +196,20 @@ export function defaultsFromPatient(p: Patient | null | undefined): CaptureFormS
   };
 }
 
+/**
+ * Nombre de cycles réglé pour CE patient (spec §10.6, audit #14) : celui de sa dernière capture faite par le clinicien.
+ * Les captures du patient lui-même (`ownerUid` = son dossier) gardent le réglage par défaut et ne le modifient pas.
+ */
+export function rememberedCycles(
+  list: readonly Pick<Assessment, 'kind' | 'patientId' | 'ownerUid' | 'performedAt' | 'conditions'>[],
+): string | null {
+  const last = list
+    .filter((a) => (a.kind === 'gait' || a.kind === 'prosthetic_gait') && a.ownerUid !== (a.patientId as string))
+    .sort((a, b) => b.performedAt.localeCompare(a.performedAt))[0];
+  const n = Number(last?.conditions?.['targetCycles']);
+  return Number.isInteger(n) && n >= MIN_TARGET_CYCLES && n <= MAX_TARGET_CYCLES ? String(n) : null;
+}
+
 const isOneOf = <T extends string>(list: readonly T[], v: string | undefined): v is T =>
   v !== undefined && (list as readonly string[]).includes(v);
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { GaitView } from '../../../domains/gait/index.ts';
 import { generateGait, variantParams } from '../../../domains/gait/testing/synthetic.ts';
 import { analyzeCapture, engineConfig, type ViewRecording } from './analysis.ts';
-import { defaultsFromPatient, validateForm } from './model.ts';
+import { defaultsFromPatient, rememberedCycles, validateForm } from './model.ts';
 
 // Audit v2 (spec §10.6) : « ≥ 3 cycles valides par côté ; nombre de cycles configurable ». Le formulaire acceptait 1 ou
 // 2 cycles et le réglage ne servait qu'à la fin automatique : les règles exigeaient toujours 3 cycles.
@@ -35,5 +35,22 @@ describe('cycles valides exigés par côté', () => {
     expect(footDropL('3')).toBe('probable');
     // 6 cycles enregistrés (≈ 5 valides) : en exiger 10 rend le défaut « données insuffisantes »
     expect(footDropL('10')).toBe('insufficient_data');
+  });
+});
+
+describe('cycles mémorisés par patient (#14)', () => {
+  const a = (performedAt: string, targetCycles: string, ownerUid = 'clin', kind = 'gait') =>
+    ({ kind, patientId: 'p1', ownerUid, performedAt, conditions: { targetCycles } }) as never;
+  it('dernier réglage du clinicien ; la capture du patient (3 par défaut) ne l’écrase pas', () => {
+    expect(rememberedCycles([])).toBeNull();
+    expect(
+      rememberedCycles([
+        a('2026-01-01', '4'),
+        a('2026-02-01', '6'),
+        a('2026-03-01', '3', 'p1'),
+        a('2026-04-01', '9', 'clin', 'rom'),
+      ]),
+    ).toBe('6');
+    expect(rememberedCycles([a('2026-01-01', '1')])).toBeNull(); // ancien réglage sous le minimum
   });
 });
