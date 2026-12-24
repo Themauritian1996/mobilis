@@ -1,0 +1,185 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as Store from './store.ts';
+import type { StoredSession } from './local/stored.ts';
+
+type Doc = Record<string, unknown>;
+type FbUser = { uid: string; email: string; displayName: string } | null;
+
+/** Nuage simulé : `mode` = réseau normal, en panne (jamais de réponse, comme Firestore hors ligne) ou en erreur. */
+const net = vi.hoisted(() => ({
+  mode: 'ok' as 'ok' | 'hang' | 'fail',
+  users: new Map<string, Record<string, unknown>>(),
+  sessions: new Map<string, Map<string, Record<string, unknown>>>(),
+  fire: (() => undefined) as (u: unknown) => void,
+  gate: null as Promise<void> | null,
+}));
+vi.mock('../auth/firebase/index.ts', () => ({
+  createFirebaseLoader: () => Object.assign(async () => ({}), { loaded: () => true }),
+  createFirebaseAuth: () => ({
+    onChange: (cb: (u: unknown) => void) => void (net.fire = cb),
+    start: async () => undefined,
+    signOut: async () => undefined,
+  }),
+}));
+vi.mock('./firebase/index.ts', () => ({
+  createLegacyCloudRepo: () => {
+    const write = async (fn: () => void): Promise<void> => {
+      if (net.mode === 'hang') return new Promise(() => undefined);
+      if (net.mode === 'fail') throw new Error('unavailable');
+      fn();
+    };
+    const of = (uid: string): Map<string, Doc> => net.sessions.get(uid) ?? net.sessions.set(uid, new Map()).get(uid)!;
+    return {
+      readUser: async (uid: string) => {
+        const r = structuredClone({ user: net.users.get(uid) ?? null, sessions: [...of(uid).values()] });
+        await net.gate;
+        return r;
+      },
+      mergeUser: (uid: string, p: Doc) =>
+        write(() => void net.users.set(uid, structuredClone({ ...net.users.get(uid), ...p, updated: Date.now() }))),
+      putSession: (uid: string, s: Doc & { id: string }) => write(() => void of(uid).set(s.id, structuredClone(s))),
+      removeSession: (uid: string, id: string) => write(() => void of(uid).delete(id)),
+    };
+  },
+}));
+
+const mem = new Map<string, string>();
+const user = (uid: string): FbUser => ({ uid, email: uid + '@x.y', displayName: uid });
+const ses = (id: string, date = 1000): StoredSession => ({ id, date, items: [{ id: 'squat', pain: 2, sets: [] }] });
+let S: typeof Store;
+
+/** Redémarre l'app (mémoire vide, stockage de l'appareil conservé) et connecte `uid`. */
+async function start(uid: string): Promise<Awaited<ReturnType<typeof Store.loadData>>> {
+  vi.resetModules();
+  S = await import('./store.ts');
+  await S.initAuth(() => undefined);
+  net.fire(user(uid));
+  return S.loadData();
+}
+const settled = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
+
+beforeEach(() => {
+  mem.clear();
+  net.mode = 'ok';
+  net.gate = null;
+  net.users.clear();
+  net.sessions.clear();
+  vi.stubGlobal('window', globalThis);
+  vi.stubGlobal('navigator', { onLine: true });
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => void mem.set(k, v),
+    removeItem: (k: string) => void mem.delete(k),
+  });
+  vi.stubGlobal('sessionStorage', { removeItem: () => undefined });
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+});
+
+describe('store : hors ligne puis en ligne', () => {
+  it('séance, niveau et journal saisis hors ligne : ni écran bloqué, ni perte au redémarrage, puis envoyés', async () => {
+    await start('u1');
+    await S.saveProfile({ role: 'patient', pathology: 'oa_knee', levels: { squat: 2 } });
+    await S.saveSession(ses('s1'));
+    net.mode = 'hang';
+    vi.stubGlobal('navigator', { onLine: false });
+    await S.saveSession(ses('s2', 2000));
+    await S.saveProfile({ role: 'patient', pathology: 'oa_knee', levels: { squat: 3 } });
+    await S.saveJournal({ day: '2026-01-02', pain: 4 });
+    net.mode = 'ok';
+    vi.stubGlobal('navigator', { onLine: true });
+    const d = await start('u1');
+    expect(d.sessions.map((s) => s.id)).toEqual(['s1', 's2']);
+    expect(d.profile!.levels).toEqual({ squat: 3 });
+    expect(d.journal).toEqual([{ day: '2026-01-02', pain: 4 }]);
+    await settled();
+    expect([...net.sessions.get('u1')!.keys()]).toEqual(['s1', 's2']);
+    expect(net.users.get('u1')).toMatchObject({ profile: { levels: { squat: 3 } }, journal: [{ day: '2026-01-02' }] });
+    expect([...mem.keys()].filter((k) => k.startsWith('mobilis.pending'))).toEqual([]);
+  });
+
+  it('réseau annoncé mais muet : l’enregistrement rend la main', async () => {
+    await start('u1');
+    net.mode = 'hang';
+    vi.useFakeTimers();
+    try {
+      const done = vi.fn();
+      void S.saveSession(ses('s1')).then(done);
+      await vi.advanceTimersByTimeAsync(3500);
+      expect(done).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('séance supprimée hors ligne : elle ne revient pas', async () => {
+    await start('u1');
+    await S.saveSession(ses('s1'));
+    await S.saveSession(ses('s2', 2000));
+    net.mode = 'fail';
+    await S.deleteSession('s1');
+    net.mode = 'ok';
+    expect((await start('u1')).sessions.map((s) => s.id)).toEqual(['s2']);
+    await settled();
+    expect([...net.sessions.get('u1')!.keys()]).toEqual(['s2']);
+  });
+
+  it('profil modifié plus tard sur un autre appareil : il prime, les mesures des deux sont gardées', async () => {
+    await start('u1');
+    await S.saveProfile({ role: 'patient', phase: 1, romLog: [] });
+    net.mode = 'fail';
+    await S.saveProfile({ role: 'patient', phase: 1, romLog: [{ ts: 1, test: 'a', deg: 10 }] });
+    net.mode = 'ok';
+    net.users.set('u1', {
+      updated: Date.now() + 60_000,
+      profile: { role: 'patient', phase: 2, romLog: [{ ts: 2, test: 'a', deg: 20 }] },
+    });
+    const d = await start('u1');
+    expect(d.profile!.phase).toBe(2);
+    expect((d.profile!['romLog'] as { ts: number }[]).map((r) => r.ts)).toEqual([1, 2]);
+  });
+
+  it('séance supprimée sur un autre appareil : la copie locale déjà envoyée ne la ressuscite pas', async () => {
+    await start('u1');
+    await S.saveSession(ses('s1'));
+    await S.saveSession(ses('s2', 2000));
+    net.sessions.get('u1')!.delete('s1');
+    expect((await start('u1')).sessions.map((s) => s.id)).toEqual(['s2']);
+  });
+});
+
+describe('store : changement de compte', () => {
+  it('les abonnés ne voient jamais le profil du compte précédent', async () => {
+    await start('u1');
+    await S.saveProfile({ role: 'patient', rxCode: 'ABC234', shareProgress: true });
+    const seen: unknown[] = [];
+    S.onUserChange(() => seen.push(S.cachedProfile()));
+    net.fire(user('u2'));
+    expect(seen).toEqual([null]);
+  });
+
+  it('compte changé pendant la lecture : les données ne se mélangent pas', async () => {
+    net.sessions.set('u1', new Map([['a', ses('a') as unknown as Doc]]));
+    net.sessions.set('u2', new Map([['b', ses('b') as unknown as Doc]]));
+    await start('u2');
+    let open = (): void => undefined;
+    net.gate = new Promise((r) => (open = r));
+    net.fire(user('u1'));
+    const slow = S.loadData();
+    net.fire(user('u2'));
+    const mine = S.loadData();
+    open();
+    expect((await mine).sessions.map((s) => s.id)).toEqual(['b']);
+    expect((await slow).sessions.map((s) => s.id)).toEqual(['b']);
+    expect(JSON.parse(mem.get('mobilis.data.u2')!).sessions.map((s: StoredSession) => s.id)).toEqual(['b']);
+  });
+
+  it('enregistrer avant la fin du chargement n’efface pas les données de l’appareil', async () => {
+    mem.set('mobilis.data.u1', JSON.stringify({ profile: { role: 'patient' }, sessions: [ses('s1')], journal: [] }));
+    vi.resetModules();
+    S = await import('./store.ts');
+    await S.initAuth(() => undefined);
+    net.fire(user('u1'));
+    await S.saveSession(ses('s2', 2000));
+    expect((await S.loadData()).sessions.map((s) => s.id)).toEqual(['s1', 's2']);
+  });
+});
