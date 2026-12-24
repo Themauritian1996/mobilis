@@ -104,7 +104,18 @@ export const journal = (): JournalEntry[] => (state.data?.journal || []) as Jour
 export const sessions = (): SessionRecord[] => (state.data?.sessions || []) as SessionRecord[];
 
 export function todaySession(create = false): SessionRecord | undefined {
-  const s = sessions().find((x) => P.todayKey(x.date) === P.todayKey());
+  const today = sessions().filter((x) => P.todayKey(x.date) === P.todayKey());
+  const s = today.find((x) => !x.manual) ?? today[0];
+  // Plusieurs séances aujourd'hui (deux appareils, saisie manuelle en plus) : tout ce qui est fait est « fait ».
+  // Pour enregistrer (`create`), une seule d'entre elles : rien n'est recopié de l'une à l'autre.
+  if (s && !create && today.length > 1) {
+    const items = new Map<string, SessionItem>();
+    for (const i of today.flatMap((x) => x.items)) {
+      const o = items.get(i.id);
+      if (!o || (o['partial'] && !i['partial'])) items.set(i.id, i);
+    }
+    return { ...s, items: [...items.values()] };
+  }
   if (s || !create) return s;
   return { id: 's' + Date.now(), date: Date.now(), items: [], checkin: null };
 }
