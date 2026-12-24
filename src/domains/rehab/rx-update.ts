@@ -76,10 +76,12 @@ export function rxUpdatePatch(
   const base = p['rxBase'] as RxBase | null | undefined;
   const cap = (id: string, lv: number): number => Math.min(lv, +(rx.maxLevel?.[id] as number) || 5);
   const patch: Record<string, unknown> = { lockPhase: !rx.auto, rxBase: rxBaseOf(rx), rxAt: now };
+  // Phase et liste du clinicien appliquées : la revue hebdomadaire ne les remplace pas avant une semaine (`phaseAt`)
   if (!base?.ids) {
     const days = rx.days?.length ? rx.days : p.days;
     return {
       ...patch,
+      phaseAt: now,
       phase: rx.phase,
       plan: { phase: rx.phase, ids: rx.ids },
       levels: { ...(p.levels || {}), ...(rx.levels || {}) },
@@ -95,7 +97,7 @@ export function rxUpdatePatch(
   const newIds = !same(sorted(base.ids), sorted(rx.ids));
   if (base.phase !== rx.phase || newIds || (base.auto && !rx.auto)) {
     patch['phase'] = rx.phase;
-    patch['phaseAt'] = 0;
+    patch['phaseAt'] = now;
   } else if (p['phaseAt']) patch['rxAt'] = p.rxAt || now; // la semaine de suivi de la phase en cours continue
   if (patch['phase'] !== undefined || !same(base.ids, rx.ids)) patch['plan'] = { phase: rx.phase, ids: rx.ids };
 

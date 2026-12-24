@@ -447,3 +447,36 @@ describe('compte courant (façade installée par setRecordsDb)', () => {
     expect(cloud.docs.size).toBe(0);
   });
 });
+
+describe('partage retiré, module clinique désactivé', () => {
+  it('les documents transmis sont repris ; rien d’autre n’est envoyé', async () => {
+    const cloud = createFakeCloud({ ABC234: { by: 'clin', approved: ['pat'] } });
+    const kv = createMemoryRecordsKv();
+    let on = true;
+    let still: boolean | undefined = true;
+    const target: ShareTarget = { uid: 'clin', via: 'ABC234' };
+    const d = device(kv, 'pat', cloud, {
+      enabled: () => on,
+      shareTarget: async () => target,
+      stillShares: async () => still,
+    });
+    await d.db.set('patients', 'pat', patient('pat', 'pat'));
+    await d.sync();
+    const shared = async (): Promise<number> => (await cloud.as('clin').listSharedWith('patients', 'clin')).length;
+    expect(await shared()).toBe(1);
+    on = false;
+    await d.db.set('assessments', 'a1', assessment('a1', 'pat', 'pat'));
+    for (const s of [true, undefined]) {
+      still = s;
+      await d.sync();
+      expect(await shared()).toBe(1);
+    }
+    still = false;
+    cloud.state.offline = true;
+    expect((await d.sync()).ok).toBe(false);
+    cloud.state.offline = false;
+    await d.sync();
+    expect(await shared()).toBe(0);
+    expect(await cloud.as('pat').listOwn('assessments', 'pat')).toEqual([]);
+  });
+});

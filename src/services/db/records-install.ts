@@ -88,6 +88,17 @@ async function shareTargetOf(uid: string): Promise<ShareTarget | null | undefine
   return r.target;
 }
 
+/** Module clinique désactivé : le partage déjà accordé (`t`) est-il toujours voulu ? `undefined` : profil illisible. */
+async function stillSharesWith(uid: string, t: ShareTarget): Promise<boolean | undefined> {
+  try {
+    const p = store.cachedProfile() ?? (await store.loadData()).profile;
+    if (!p || store.currentUser()?.uid !== uid) return undefined;
+    return p['shareProgress'] === true && store.cleanCode(p.rxCode) === t.via;
+  } catch {
+    return undefined;
+  }
+}
+
 const progressName = (rx: Record<string, unknown>, pid: string): string => {
   const ps = Array.isArray(rx['patients']) ? (rx['patients'] as Record<string, unknown>[]) : [];
   const n = ps.find((x) => x['uid'] === pid)?.['name'];
@@ -154,8 +165,11 @@ export function installRecordsDb(): AccountRecords {
     linkedPatients: (u) => linkedPatientsOf(u.uid),
     eraseRemoteExtra: (u) => eraseLinksOf(u.uid),
     enabled: gaitEnabled,
+    stillShares: async (u, t) => stillSharesWith(u.uid, t),
   });
   setRecordsDb(installed.db);
+  // Partage retiré ou programme changé : les documents transmis sont repris tout de suite (sinon au retour en ligne)
+  store.onShareWithdrawn(() => void installed?.sync());
   try {
     globalThis.addEventListener?.('online', () => void installed?.sync());
   } catch {

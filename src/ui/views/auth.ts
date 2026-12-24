@@ -4,6 +4,7 @@ import { t } from '../../../www/js/i18n.js';
 import * as store from '../../../www/js/store.js';
 import { state, render } from '../app-state.ts';
 import { importBackup } from '../../services/db/backup.ts';
+import { confirmBackup } from '../components/backup-confirm.ts';
 import { backupToast } from '../components/backup-toast.ts';
 import { icon } from '../components/icons.ts';
 import { toast } from '../components/toast.ts';
@@ -67,17 +68,29 @@ export function viewAuth(): void {
   q<HTMLInputElement>('#rs-file').onchange = (e) => {
     const f = (e.target as HTMLInputElement).files?.[0];
     if (!f) return;
-    void store.signInLocal(async (u) => {
-      state.user = u;
+    void (async () => {
+      let text: string;
+      let ok: { otherAccount: boolean } | null;
       try {
-        const r = await importBackup(await f.text(), { replaceProfile: true });
-        toast(backupToast(r), 6000);
+        text = await f.text();
+        ok = await confirmBackup(text, null); // avant d'ouvrir quoi que ce soit sur cet appareil
       } catch {
         toast(t('bkBad'));
+        return;
       }
-      state.data = await store.loadData();
-      render();
-    });
+      if (!ok) return;
+      const opts = { replaceProfile: true, ...ok };
+      store.signInLocal(async (u) => {
+        state.user = u;
+        try {
+          toast(backupToast(await importBackup(text, opts)), 6000);
+        } catch {
+          toast(t('bkBad'));
+        }
+        state.data = await store.loadData();
+        render();
+      });
+    })();
   };
   if (!fbOn) return;
   q('[data-a="google"]').onclick = () => void store.signInGoogle().catch(err);

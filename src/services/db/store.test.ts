@@ -35,8 +35,17 @@ vi.mock('./firebase/index.ts', () => ({
         await net.gate;
         return r;
       },
+      readUserDoc: async (uid: string) => {
+        if (net.mode === 'hang') return new Promise(() => undefined);
+        if (net.mode === 'fail') throw new Error('unavailable');
+        return structuredClone(net.users.get(uid) ?? null);
+      },
+      removeShared: () => write(() => undefined),
       mergeUser: (uid: string, p: Doc) =>
-        write(() => void net.users.set(uid, structuredClone({ ...net.users.get(uid), ...p, updated: Date.now() }))),
+        write(() => {
+          const now = Date.now();
+          net.users.set(uid, structuredClone({ ...net.users.get(uid), ...p, updated: now, stampedAt: now }));
+        }),
       putSession: (uid: string, s: Doc & { id: string }) => write(() => void of(uid).set(s.id, structuredClone(s))),
       removeSession: (uid: string, id: string) => write(() => void of(uid).delete(id)),
     };
@@ -159,6 +168,138 @@ describe('store : hors ligne puis en ligne', () => {
   });
 });
 
+describe('store : supprimé depuis un autre appareil', () => {
+  const copy20 = { profile: { role: 'patient', name: 'x' }, sessions: [ses('a', 1), ses('b', 2)], journal: [] };
+
+  it('compte supprimé ailleurs, copie laissée par la 2.0 : rien n’est renvoyé', async () => {
+    mem.set('mobilis.data.u1', JSON.stringify(copy20));
+    for (let i = 0; i < 2; i++) {
+      await start('u1');
+      await settled();
+      expect(net.users.size).toBe(0);
+      expect(net.sessions.get('u1')!.size).toBe(0);
+    }
+  });
+
+  it('compte supprimé ailleurs, modifications en attente ici : abandonnées, même app restée ouverte', async () => {
+    await start('u1');
+    await S.saveProfile({ role: 'patient' });
+    net.mode = 'fail';
+    await S.saveSession(ses('a'));
+    await S.saveProfile({ role: 'patient', days: [1] });
+    net.mode = 'ok';
+    net.users.clear();
+    await start('u1');
+    await settled();
+    expect(net.users.size).toBe(0);
+    expect(net.sessions.get('u1')!.size).toBe(0);
+    // Resté ouvert
+    await S.saveProfile({ role: 'patient' });
+    expect(net.users.size).toBe(1); // choix explicite ici après la suppression : le compte resert
+    net.users.clear();
+    await S.saveProfile({ role: 'patient', days: [2] });
+    expect(net.users.size).toBe(0);
+  });
+
+  it('nouveau compte jamais envoyé (hors ligne) : gardé et envoyé', async () => {
+    net.gate = Promise.reject(new Error('unavailable'));
+    net.gate.catch(() => undefined);
+    net.mode = 'fail';
+    await start('u1');
+    await S.saveProfile({ role: 'patient', name: 'Neuf' });
+    await S.saveSession(ses('a'));
+    net.gate = null;
+    net.mode = 'ok';
+    await start('u1');
+    await settled();
+    expect(net.users.get('u1')).toMatchObject({ profile: { name: 'Neuf' } });
+    expect(net.sessions.get('u1')!.has('a')).toBe(true);
+  });
+
+  it('dernière séance supprimée ailleurs : elle disparaît ici ; une séance pas encore envoyée reste', async () => {
+    await start('u1');
+    await S.saveProfile({ role: 'patient' });
+    await S.saveSession(ses('a'));
+    net.sessions.get('u1')!.clear();
+    expect((await start('u1')).sessions).toEqual([]);
+    net.mode = 'fail';
+    await S.saveSession(ses('b'));
+    net.mode = 'ok';
+    expect((await start('u1')).sessions.map((s) => s.id)).toEqual(['b']);
+  });
+
+  it('séances jamais envoyées par la 2.0, aucune en ligne : gardées', async () => {
+    net.users.set('u1', { profile: { role: 'patient' }, updated: 1 });
+    mem.set('mobilis.data.u1', JSON.stringify(copy20));
+    expect((await start('u1')).sessions.map((s) => s.id)).toEqual(['a', 'b']);
+    await settled();
+    expect(net.sessions.get('u1')!.size).toBe(2);
+  });
+});
+
+describe('store : deux appareils', () => {
+  /** Change d'appareil : chacun garde son propre stockage. */
+  const disks = new Map<string, [string, string][]>();
+  let here = 'A';
+  async function on(id: string): Promise<Awaited<ReturnType<typeof Store.loadData>>> {
+    disks.set(here, [...mem]);
+    mem.clear();
+    for (const [k, v] of disks.get(id) ?? []) mem.set(k, v);
+    here = id;
+    const d = await start('u1');
+    await settled();
+    return d;
+  }
+  const base = { role: 'patient', rxCode: 'ABC234', shareProgress: true, levels: { squat: 2 } };
+  beforeEach(async () => {
+    disks.clear();
+    here = 'A';
+    await start('u1');
+    await S.saveProfile(base);
+  });
+
+  it('hors ligne, A coupe le partage et baisse un niveau ; B note seulement sa douleur : les choix de A restent', async () => {
+    await on('B');
+    await on('A');
+    net.mode = 'fail';
+    await S.saveProfile({ ...S.cachedProfile(), shareProgress: false, levels: { squat: 1 } });
+    await new Promise((r) => setTimeout(r, 5));
+    net.mode = 'ok';
+    await on('B');
+    await S.saveJournal({ day: '2026-01-02', pain: 4 });
+    const d = await on('A');
+    expect(d.profile).toMatchObject({ shareProgress: false, levels: { squat: 1 } });
+    expect(d.journal).toHaveLength(1);
+    expect(net.users.get('u1')).toMatchObject({ profile: { shareProgress: false, levels: { squat: 1 } } });
+  });
+
+  it('A resté ouvert avec un ancien profil : son enregistrement ne rétablit pas le partage coupé sur B', async () => {
+    const stale = S;
+    await on('B');
+    await S.saveProfile({ ...S.cachedProfile(), shareProgress: false });
+    await stale.saveProfile({ ...stale.cachedProfile(), days: [1] });
+    expect(net.users.get('u1')).toMatchObject({ profile: { shareProgress: false, days: [1] } });
+    expect(stale.cachedProfile()!['shareProgress']).toBe(false);
+  });
+
+  it('appareil resté en 2.0 qui réécrit l’ancien profil : le partage coupé le reste, partout', async () => {
+    const old = structuredClone(net.users.get('u1')!['profile']);
+    await S.saveProfile({ ...S.cachedProfile(), shareProgress: false });
+    net.users.set('u1', { ...net.users.get('u1'), profile: old, updated: Date.now() + 1000 }); // écriture 2.0
+    expect((await on('C')).profile!['shareProgress']).toBe(false);
+    expect(net.users.get('u1')).toMatchObject({ profile: { shareProgress: false } });
+  });
+
+  it('choix de partage illisible en ligne : le profil n’est pas envoyé, il reste en attente', async () => {
+    net.mode = 'fail';
+    await S.saveProfile({ ...S.cachedProfile(), days: [2] });
+    net.mode = 'ok';
+    expect(net.users.get('u1')!['profile']).not.toHaveProperty('days');
+    expect((await on('A')).profile!.days).toEqual([2]);
+    expect(net.users.get('u1')).toMatchObject({ profile: { days: [2] } });
+  });
+});
+
 describe('store : changement de compte', () => {
   it('les abonnés ne voient jamais le profil du compte précédent', async () => {
     await start('u1');
@@ -207,12 +348,65 @@ describe('sauvegarde et restauration', () => {
     mem.clear();
     net.users.clear();
     await start('u2');
-    await S.importData(file, { replaceProfile: true });
+    await S.importData(file, { replaceProfile: true, otherAccount: true });
     expect(S.settings()).toMatchObject({ textSize: 130, countPartial: false, weekStart: 1, geminiKey: '' });
     // Fichier abîmé ou fusion dans un profil existant : réglages actuels gardés
-    await S.importData(file.replace('130', '"x"'), { replaceProfile: true });
+    await S.importData(file.replace('130', '"x"'), { replaceProfile: true, otherAccount: true });
     S.saveSettings({ textSize: 100 });
-    await S.importData(file);
+    await S.importData(file, { otherAccount: true });
     expect(S.settings().textSize).toBe(100);
+  });
+
+  const shared = { role: 'patient', pathology: 'oa_knee', rxCode: 'ABC234', shareProgress: true };
+  const withReport = { ...shared, reportShared: { code: 'ABC234', part: {} } };
+
+  it('sauvegarde d’un autre compte : refusée sans accord, rien n’est modifié ni envoyé', async () => {
+    await start('u1');
+    await S.saveProfile(withReport);
+    await S.saveSession(ses('s1'));
+    const file = S.exportData();
+    await start('u2');
+    await S.saveProfile({ role: 'patient', name: 'Autre' });
+    expect(S.backupOrigin(file)).toEqual({ same: false, from: 'u1@x.y' });
+    await expect(S.importData(file)).rejects.toMatchObject({ code: S.OTHER_ACCOUNT });
+    expect((await S.loadData()).sessions).toEqual([]);
+    expect(net.sessions.get('u2')!.size).toBe(0);
+  });
+
+  it('acceptée : partage coupé et rapport oublié, dans un compte neuf comme dans un compte qui partageait', async () => {
+    await start('u1');
+    await S.saveProfile(withReport);
+    const file = S.exportData();
+    for (const mine of [null, { ...withReport, rxCode: 'XYZ789' }]) {
+      net.users.delete('u2');
+      mem.clear();
+      await start('u2');
+      if (mine) await S.saveProfile(mine);
+      await S.importData(file, { replaceProfile: !mine, otherAccount: true });
+      expect(net.users.get('u2')).toMatchObject({ profile: { shareProgress: false, reportShared: null } });
+      expect((await start('u2')).profile!['shareProgress']).toBe(false);
+    }
+  });
+
+  it('même compte : aucun accord demandé ; le consentement du compte reste, jamais celui du fichier', async () => {
+    await start('u1');
+    await S.saveProfile(withReport);
+    const file = S.exportData();
+    await S.importData(file);
+    expect(S.cachedProfile()).toMatchObject({ shareProgress: true, reportShared: { code: 'ABC234' } });
+    await S.saveProfile({ ...S.cachedProfile(), shareProgress: false, reportShared: null });
+    await S.importData(file, { replaceProfile: true });
+    expect(S.cachedProfile()).toMatchObject({ shareProgress: false, reportShared: null });
+  });
+
+  it('origine : appareil sans compte → compte en ligne demande l’accord ; anciens fichiers reconnus au courriel', async () => {
+    await start('u1');
+    const f = (o: object): string => JSON.stringify({ app: 'mobilis-backup', sessions: [], ...o });
+    expect(S.backupOrigin(f({ user: 'local', uid: 'local' }))).toEqual({ same: false, from: null });
+    expect(S.backupOrigin(f({ user: 'U1@x.y' })).same).toBe(true);
+    expect(S.backupOrigin(f({ user: 'u2@x.y' })).same).toBe(false);
+    expect(S.backupOrigin(f({})).same).toBe(false);
+    expect(S.backupOrigin(f({ user: 'local' }), null).same).toBe(true);
+    expect(S.backupOrigin(f({ user: 'u1@x.y' }), null).same).toBe(false);
   });
 });

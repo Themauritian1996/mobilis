@@ -18,6 +18,8 @@ export interface FsDocSnap {
 }
 export interface FsQuerySnap {
   readonly docs: readonly FsDocSnap[];
+  /** `fromCache` : connexion perdue, liste incomplète (souvent vide) venant de la mémoire. */
+  readonly metadata?: { readonly fromCache: boolean };
 }
 export interface FbAuthProvider {
   setCustomParameters(p: Record<string, string>): void;

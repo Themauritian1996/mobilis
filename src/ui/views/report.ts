@@ -145,8 +145,10 @@ export async function sendReport(): Promise<boolean | null> {
   const p = profile();
   if (!store.isCloud() || !p?.rxCode) return null;
   const code = p.rxCode;
+  const epoch = store.currentShareEpoch();
   const summary = await reportShareSummary(p, stateSessions());
-  if (!(await store.pushProgress(code, summary, { waitMs: REPORT_WAIT_MS }))) return false;
+  if (!(await store.pushProgress(code, summary, { waitMs: REPORT_WAIT_MS, report: true }))) return false;
+  if (store.currentShareEpoch() !== epoch) return false; // partage retiré pendant l'envoi : le rapport l'est aussi
   if (profile()?.rxCode === code) await updateProfile({ reportShared: { code, part: summaryPart(p) } });
   return true;
 }

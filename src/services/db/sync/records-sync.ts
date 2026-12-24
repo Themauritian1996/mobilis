@@ -34,6 +34,8 @@ export interface SyncedRecordsOptions {
    * créés automatiquement ; `undefined` (inconnu, hors ligne) → aucune création à cette synchronisation.
    */
   readonly linkedPatients?: () => Promise<ReadonlySet<string> | undefined>;
+  /** Synchronisation désactivée : `false` = partage retiré depuis → les documents déjà transmis sont repris. */
+  readonly stillShares?: (t: ShareTarget) => Promise<boolean | undefined>;
   /** Synchronisation permise (drapeau `gait`) ; sinon les données restent sur l'appareil. */
   readonly enabled?: () => boolean;
   readonly now?: () => string;
@@ -199,10 +201,32 @@ export function createSyncedRecords(o: SyncedRecordsOptions): SyncedRecords {
     }
   }
 
+  /** Module désactivé : rien n'est envoyé ni reçu, mais un consentement retiré retire quand même le partage en ligne. */
+  async function withdrawWhileDisabled(): Promise<SyncReport> {
+    const r = { pushed: 0, pulled: 0, removed: 0, created: 0 };
+    const skipped: SyncReport = { ok: true, skipped: 'disabled', ...r };
+    if (!remote || !o.stillShares) return skipped;
+    try {
+      await store.ready();
+      const t = store.meta().shareTarget;
+      if (!t || (await o.stillShares(t)) !== false) return skipped;
+      for (const col of SHARED_COLLECTIONS)
+        for (const rr of await remote.listOwn(col, uid)) {
+          if (!splitRemote(rr).sharedWith.length) continue;
+          await remote.put(col, { ...rr, sharedWith: [], sharedVia: null });
+          r.pushed++;
+        }
+      await store.setMeta({ shareTarget: null });
+      return { ok: true, skipped: 'disabled', ...r };
+    } catch (error) {
+      return { ok: false, offline: isNetworkError(error), error, ...r };
+    }
+  }
+
   async function runSync(): Promise<SyncReport> {
     const r = { pushed: 0, pulled: 0, removed: 0, created: 0 };
     if (!remote) return { ok: true, skipped: 'local', ...r };
-    if (!enabled()) return { ok: true, skipped: 'disabled', ...r };
+    if (!enabled()) return withdrawWhileDisabled();
     await store.ready();
     try {
       const target = o.shareTarget ? await o.shareTarget() : null;

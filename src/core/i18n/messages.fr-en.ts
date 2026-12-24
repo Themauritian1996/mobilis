@@ -363,6 +363,11 @@ export const D: Readonly<Record<'fr' | 'en', Readonly<Record<string, string>>>> 
       'Ce fichier contient des données de santé, non chiffrées. Garde-le en lieu sûr et ne l’envoie à personne d’autre.',
     bkRecords: 'Dossiers cliniques : {n} élément(s) restauré(s).',
     bkRecordsSkip: '{n} élément(s) non restauré(s) : autre compte ou élément illisible.',
+    bkOtherT: 'Sauvegarde d’un autre compte',
+    bkOtherD:
+      'Ce fichier vient de : {from}. Ses séances et ses mesures seront ajoutées à tes données actuelles. Continue seulement si ce sont bien les tiennes. Le partage avec ton clinicien sera coupé ; tu pourras le réactiver ensuite.',
+    bkOtherOk: 'Oui, ce sont mes données',
+    bkOtherNone: 'un appareil sans compte',
     commentLabel: 'Un commentaire ? (facultatif)',
     commentPh: 'Ex. : douleur au genou en descendant, exercice trop facile…',
     micStart: 'Dicter',
@@ -1593,6 +1598,11 @@ export const D: Readonly<Record<'fr' | 'en', Readonly<Record<string, string>>>> 
     bkHealth: 'This file contains unencrypted health data. Keep it somewhere safe and do not send it to anyone else.',
     bkRecords: 'Clinical records: {n} item(s) restored.',
     bkRecordsSkip: '{n} item(s) not restored: other account or unreadable item.',
+    bkOtherT: 'Backup from another account',
+    bkOtherD:
+      'This file comes from: {from}. Its sessions and measurements will be added to your current data. Continue only if they are yours. Sharing with your clinician will be turned off; you can turn it back on afterwards.',
+    bkOtherOk: 'Yes, this is my data',
+    bkOtherNone: 'a device without an account',
     commentLabel: 'Any comment? (optional)',
     commentPh: 'E.g. knee pain on the way down, exercise too easy…',
     micStart: 'Dictate',

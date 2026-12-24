@@ -39,9 +39,9 @@ export async function exportBackup(): Promise<string> {
 
 export async function importBackup(
   text: string,
-  { replaceProfile = false }: { replaceProfile?: boolean } = {},
+  { replaceProfile = false, otherAccount = false }: { replaceProfile?: boolean; otherAccount?: boolean } = {},
 ): Promise<BackupReport> {
-  const base = await store.importData(text, { replaceProfile });
+  const base = await store.importData(text, { replaceProfile, otherAccount });
   const file = JSON.parse(text) as { records?: unknown; programs?: unknown };
   store.importLocalRx(file.programs);
   const records = { restored: 0, kept: 0, skipped: 0 };
