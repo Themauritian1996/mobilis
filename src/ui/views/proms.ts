@@ -384,7 +384,10 @@ export function viewProm($app: Host, id: string): void {
     } else void finish();
   };
 
+  // Un double appui sur « Terminer » (enregistrement en cours) ne doit pas créer deux passations.
+  let saving = false;
   const finish = async (): Promise<void> => {
+    if (saving) return;
     const answers = def.items.map((_, k) => (isNil(st.a[k]) ? null : (st.a[k] as number)));
     const r = M.score(def, answers) as { score: number; valid: boolean; sub?: Record<string, unknown> };
     if (!r.valid) {
@@ -396,6 +399,7 @@ export function viewProm($app: Host, id: string): void {
       };
       return;
     }
+    saving = true;
     const entry: PromLogEntry = { id, ts: Date.now(), answers, score: r.score };
     if (r.sub) entry.sub = r.sub;
     if (def.id === 'activities') entry.acts = def.items.map((x) => tr(x.text));
