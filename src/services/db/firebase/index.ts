@@ -13,6 +13,12 @@ import type { DatabasePort } from '../port.ts';
 /** Document Firestore tel que lu : objet JSON quelconque (les clés sont celles écrites par l'app). */
 export type CloudDoc = Record<string, unknown>;
 
+/**
+ * Forme acceptée par Firestore : `setDoc` REFUSE tout le document dès qu'un champ imbriqué vaut `undefined`
+ * (l'écriture était alors perdue en silence). Même forme que la copie locale (JSON) : champs `undefined` omis.
+ */
+const clean = <T extends object>(doc: T): T => JSON.parse(JSON.stringify(doc)) as T;
+
 export function createFirestoreDatabase(load: FirebaseLoader): DatabasePort {
   return {
     async get(col, id) {
@@ -56,7 +62,11 @@ export function createFirestoreDatabase(load: FirebaseLoader): DatabasePort {
 export interface LegacyCloudRepo {
   /** `users/{uid}` + `users/{uid}/sessions` triées par date. */
   readUser(uid: string): Promise<{ user: CloudDoc | null; sessions: CloudDoc[] }>;
-  /** Fusionne `patch` dans `users/{uid}` (ajoute `updated: Date.now()`). */
+  /**
+   * Remplace dans `users/{uid}` les champs de premier niveau de `patch` (ajoute `updated: Date.now()`), sans toucher aux
+   * autres. Pas de `merge: true` : il fusionne aussi les objets imbriqués, donc une clé retirée du profil (remplacement
+   * annulé, réglage réinitialisé, jour déplacé…) resterait en ligne et reviendrait au rechargement.
+   */
   mergeUser(uid: string, patch: CloudDoc): Promise<void>;
   putSession(uid: string, session: CloudDoc & { id: string }): Promise<void>;
   removeSession(uid: string, id: string): Promise<void>;
@@ -99,11 +109,12 @@ export function createLegacyCloudRepo(load: FirebaseLoader): LegacyCloudRepo {
     },
     async mergeUser(uid, patch) {
       const { db, m } = await load();
-      await m.setDoc(m.doc(db, 'users', uid), { ...patch, updated: Date.now() }, { merge: true });
+      const doc = clean({ ...patch, updated: Date.now() });
+      await m.setDoc(m.doc(db, 'users', uid), doc, { mergeFields: Object.keys(doc) });
     },
     async putSession(uid, session) {
       const { db, m } = await load();
-      await m.setDoc(m.doc(db, 'users', uid, 'sessions', session.id), session);
+      await m.setDoc(m.doc(db, 'users', uid, 'sessions', session.id), clean(session));
     },
     async removeSession(uid, id) {
       const { db, m } = await load();
@@ -162,7 +173,7 @@ export function createLegacyCloudRepo(load: FirebaseLoader): LegacyCloudRepo {
     },
     async putRx(code, data) {
       const { db, m } = await load();
-      await m.setDoc(m.doc(db, 'rx', code), data);
+      await m.setDoc(m.doc(db, 'rx', code), clean(data));
     },
     async patchRx(code, patch) {
       const { db, m } = await load();
@@ -191,7 +202,7 @@ export function createLegacyCloudRepo(load: FirebaseLoader): LegacyCloudRepo {
     },
     async putProgress(code, uid, summary) {
       const { db, m } = await load();
-      await m.setDoc(m.doc(db, 'rx', code, 'progress', uid), { ...summary, uid, updated: Date.now() });
+      await m.setDoc(m.doc(db, 'rx', code, 'progress', uid), clean({ ...summary, uid, updated: Date.now() }));
     },
   };
 }

@@ -19,7 +19,7 @@ import {
   migrateSessions,
   parseBackup,
 } from './local/migrations.ts';
-import { clearPendingRx, type RxAi } from './local/settings.ts';
+import { backupSettings, clearPendingRx, restoreSettings, type RxAi } from './local/settings.ts';
 import type { StoredData, StoredJournalEntry, StoredProfile, StoredSession } from './local/stored.ts';
 
 export * from './local/settings.ts';
@@ -41,6 +41,9 @@ export const firebaseLoader = fbLoad;
 
 // ---------- Authentification ----------
 let user: AppUser | null = null;
+type Cache = StoredData & Record<string, unknown>;
+let cache: Cache | null = null;
+let loading: Promise<Cache> | null = null;
 export const currentUser = (): AppUser | null => user;
 export const isCloud = (): boolean => !!(user && !user.local);
 // Abonnés aux changements de compte (dossiers cliniques v2 : changement de magasin local et synchronisation)
@@ -50,6 +53,11 @@ export function onUserChange(cb: (u: AppUser | null) => void): () => void {
   return () => void userSubs.delete(cb);
 }
 function setUser(u: AppUser | null): void {
+  if (u?.uid !== user?.uid) {
+    // Avant de prévenir les abonnés : sinon ils liraient le profil du compte précédent (partage, code du clinicien)
+    cache = null;
+    loading = null;
+  }
   user = u;
   for (const cb of userSubs) {
     try {
@@ -66,7 +74,6 @@ export async function initAuth(onChange: (u: AppUser | null) => void): Promise<v
     try {
       fbAuth.onChange((u) => {
         setUser(u ? { uid: u.uid, email: u.email, name: u.displayName || '' } : local);
-        cache = null;
         onChange(user);
       });
       await fbAuth.start(() => {
@@ -110,27 +117,142 @@ export async function signOut(onChange: (u: AppUser | null) => void): Promise<vo
 }
 
 // ---------- Données du patient ----------
-type Cache = StoredData & Record<string, unknown>;
-let cache: Cache | null = null;
 /** Profil déjà chargé (sans lecture réseau) : rôle, programme lié (`rxCode`), consentement au partage. */
 export const cachedProfile = (): StoredProfile | null => (cache?.profile as StoredProfile | null | undefined) ?? null;
 const key = (): string => `mobilis.data.${user?.uid || 'anon'}`;
 const emptyCache = (): Cache => ({ profile: null, sessions: [], journal: [] });
 
-export async function loadData(): Promise<Cache> {
-  if (cache) return cache;
-  const c: Cache = (cache = LS.get<Cache>(key(), emptyCache()));
+// ---------- Écritures en attente d'envoi (compte en ligne) ----------
+// Hors ligne, Firestore n'accuse jamais réception (l'écriture reste en mémoire et disparaît si l'app se ferme) : tout ce
+// qui n'est pas confirmé est noté sur l'appareil, gardé au rechargement et renvoyé dès que possible.
+interface Pending {
+  /** Séances à envoyer / à supprimer : id → repère de la dernière modification. */
+  put: Record<string, number>;
+  del: Record<string, number>;
+  profile?: number;
+  journal?: number;
+}
+type UserField = 'profile' | 'journal';
+const PENDING = 'mobilis.pending.';
+/** Attente maximale d'une confirmation du serveur : l'écran continue, l'envoi se termine en arrière-plan. */
+const ACK_WAIT_MS = 3000;
+const readPending = (uid: string): Pending => ({
+  put: {},
+  del: {},
+  ...LS.get<Partial<Pending>>(PENDING + uid, {}),
+});
+function editPending(uid: string, fn: (p: Pending) => void): void {
+  const p = readPending(uid);
+  fn(p);
+  if (Object.keys(p.put).length || Object.keys(p.del).length || p.profile || p.journal) LS.set(PENDING + uid, p);
+  else LS.del(PENDING + uid);
+}
+let lastStamp = 0;
+const stamp = (): number => (lastStamp = Math.max(lastStamp + 1, Date.now()));
+
+/** Attend la fin de l'envoi, sans jamais bloquer l'écran (hors ligne : aucune attente). */
+async function settle(op: Promise<void>): Promise<void> {
+  if (globalThis.navigator?.onLine === false) return;
+  let tm: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    op,
+    new Promise<void>((r) => {
+      tm = setTimeout(r, ACK_WAIT_MS);
+    }),
+  ]);
+  clearTimeout(tm);
+}
+/** Envoie les écritures en attente du compte courant ; ce qui échoue reste en attente. */
+async function sendPending(): Promise<void> {
+  const c = cache;
+  if (!isCloud() || !c) return;
+  const uid = (user as AppUser).uid;
+  const p = readPending(uid);
+  const ops: Promise<void>[] = [];
+  const fields = (['profile', 'journal'] as const).filter((f) => p[f]);
+  if (fields.length)
+    ops.push(
+      cloud.mergeUser(uid, Object.fromEntries(fields.map((f) => [f, c[f]]))).then(() =>
+        editPending(uid, (q) => {
+          for (const f of fields) if (q[f] === p[f]) Reflect.deleteProperty(q, f);
+        }),
+      ),
+    );
+  const done = (kind: 'put' | 'del', id: string, at: number) => (): void =>
+    editPending(uid, (q) => {
+      if (q[kind][id] === at) Reflect.deleteProperty(q[kind], id);
+    });
+  for (const [id, at] of Object.entries(p.put)) {
+    const s = c.sessions.find((x) => String(x.id) === id);
+    if (s) ops.push(cloud.putSession(uid, { ...s, id }).then(done('put', id, at)));
+    else done('put', id, at)();
+  }
+  for (const [id, at] of Object.entries(p.del)) ops.push(cloud.removeSession(uid, id).then(done('del', id, at)));
+  await Promise.all(ops.map((op) => op.catch((e: unknown) => console.warn(e))));
+}
+async function push(mark: (p: Pending) => void): Promise<void> {
+  if (!isCloud()) return;
+  editPending((user as AppUser).uid, mark);
+  await settle(sendPending());
+}
+const pushUser = (...fields: UserField[]): Promise<void> =>
+  push((p) => {
+    for (const f of fields) p[f] = stamp();
+  });
+try {
+  globalThis.addEventListener?.('online', () => void sendPending());
+} catch {
+  /* pas de fenêtre (tests) */
+}
+
+/** Copie en ligne + modifications de l'appareil pas encore envoyées (elles ne sont jamais écrasées). */
+function mergeRemote(c: Cache, d: CloudDoc | null, remote: CloudDoc[], p: Pending): void {
+  if (d) {
+    const online: StoredData = {
+      profile: (d['profile'] as StoredProfile) || null,
+      sessions: [],
+      journal: (d['journal'] as StoredJournalEntry[]) || [],
+    };
+    const local: StoredData = { profile: c.profile, sessions: [], journal: c.journal };
+    const updated = Number(d['updated']) || 0;
+    // Modifié ailleurs après la modification locale : la copie en ligne prime, complétée par les mesures de l'appareil
+    if (!p.profile) c.profile = online.profile || c.profile;
+    else if (updated > p.profile) c.profile = mergeBackup(online, local).profile;
+    if (!p.journal) c.journal = (d['journal'] as StoredJournalEntry[]) || c.journal;
+    else if (updated > p.journal) c.journal = mergeBackup(local, online).journal;
+  }
+  if (remote.length) {
+    const byId = new Map(remote.map((s) => [String(s['id']), s as unknown as StoredSession]));
+    for (const id of Object.keys(p.del)) byId.delete(id);
+    for (const s of c.sessions) if (p.put[String(s.id)]) byId.set(String(s.id), s);
+    c.sessions = [...byId.values()].sort((a, b) => a.date - b.date);
+  }
+}
+
+export function loadData(): Promise<Cache> {
+  if (loading) return loading;
+  if (cache) return Promise.resolve(cache);
+  const run: Promise<Cache> = readData().finally(() => {
+    if (loading === run) loading = null;
+  });
+  loading = run;
+  return run;
+}
+async function readData(): Promise<Cache> {
+  const k = key();
+  const c: Cache = LS.get<Cache>(k, emptyCache());
+  c.sessions = c.sessions || [];
   c.journal = c.journal || [];
+  cache = c;
   if (isCloud()) {
+    const uid = (user as AppUser).uid;
     try {
-      const { user: d, sessions: remote } = await cloud.readUser((user as AppUser).uid);
-      if (d) {
-        c.profile = (d['profile'] as StoredProfile) || c.profile;
-        c.journal = (d['journal'] as StoredJournalEntry[]) || c.journal;
-      }
-      if (remote.length) c.sessions = remote as unknown as StoredSession[];
-      LS.set(key(), c);
+      const { user: d, sessions: remote } = await cloud.readUser(uid);
+      if (k !== key()) return loadData(); // compte changé pendant la lecture : jamais les données de l'autre compte
+      mergeRemote(c, d, remote, readPending(uid));
+      LS.set(k, c);
     } catch (e) {
+      if (k !== key()) return loadData();
       console.warn('Lecture Firestore impossible, cache local utilisé', e);
     }
   }
@@ -138,53 +260,47 @@ export async function loadData(): Promise<Cache> {
   c.profile = migrateProfile(c.profile);
   c.sessions = migrateSessions(c.sessions);
   c.journal = migrateJournal(c.journal);
+  void sendPending();
   return c;
 }
-
-async function saveUserDoc(patch: CloudDoc): Promise<void> {
-  if (!isCloud()) return;
-  try {
-    await cloud.mergeUser((user as AppUser).uid, patch);
-  } catch (e) {
-    console.warn(e);
-  }
-}
+/**
+ * Données prêtes à être modifiées, ou null s'il faut d'abord les lire (jamais un cache vide ou à moitié lu, qui
+ * écraserait les données de l'appareil). Sans attente quand elles sont chargées : l'écran relit le profil aussitôt.
+ */
+const ready = (): Cache | null => (loading ? null : cache);
 
 export async function saveProfile(profile: StoredProfile): Promise<void> {
-  cache = cache || emptyCache();
-  cache.profile = profile;
-  LS.set(key(), cache);
-  await saveUserDoc({ profile });
+  const c = ready() ?? (await loadData());
+  c.profile = profile;
+  LS.set(key(), c);
+  await pushUser('profile');
 }
 
 export async function saveJournal(entry: StoredJournalEntry): Promise<void> {
-  const c = cache as Cache;
+  const c = ready() ?? (await loadData());
   c.journal = (c.journal || [])
     .filter((j) => j.day !== entry.day)
     .concat(entry)
     .slice(-400);
   LS.set(key(), c);
-  await saveUserDoc({ journal: c.journal });
+  await pushUser('journal');
 }
 
 export async function saveSession(session: StoredSession): Promise<void> {
-  cache = cache || emptyCache();
-  const i = cache.sessions.findIndex((s) => s.id === session.id);
-  if (i >= 0) cache.sessions[i] = session;
-  else cache.sessions.push(session);
-  LS.set(key(), cache);
-  if (isCloud()) {
-    try {
-      await cloud.putSession((user as AppUser).uid, session as CloudDoc & { id: string });
-    } catch (e) {
-      console.warn(e);
-    }
-  }
+  const c = ready() ?? (await loadData());
+  const i = c.sessions.findIndex((s) => s.id === session.id);
+  if (i >= 0) c.sessions[i] = session;
+  else c.sessions.push(session);
+  LS.set(key(), c);
+  await push((p) => {
+    p.put[String(session.id)] = stamp();
+    Reflect.deleteProperty(p.del, String(session.id));
+  });
 }
 
 // Sauvegarde (fichier JSON) : profil + séances + journal, sans clé ni jeton
 export function exportData(): string {
-  return makeBackup({ ...cache, user: user?.email || 'local' });
+  return makeBackup({ ...cache, user: user?.email || 'local', settings: backupSettings() });
 }
 // Restauration : fusionne dans les données actuelles (séances par id, journal par jour). Retourne { sessions, journal, profile }.
 export async function importData(
@@ -196,21 +312,15 @@ export async function importData(
   const c = cache as Cache;
   const merged = mergeBackup(c, bk, { replaceProfile });
   const before = c.sessions.length;
+  if (replaceProfile || !c.profile) restoreSettings(bk.settings); // nouvel appareil : réglages de l'ancien
   c.profile = merged.profile;
   c.sessions = merged.sessions;
   c.journal = merged.journal;
   LS.set(key(), c);
-  if (isCloud()) {
-    await saveUserDoc({ profile: c.profile, journal: c.journal });
-    for (const s of c.sessions) {
-      try {
-        await cloud.putSession((user as AppUser).uid, s as CloudDoc & { id: string });
-      } catch (e) {
-        console.warn(e);
-        break;
-      }
-    }
-  }
+  await push((p) => {
+    p.profile = p.journal = stamp();
+    for (const s of c.sessions) p.put[String(s.id)] = stamp();
+  });
   return { sessions: c.sessions.length - before, journal: bk.journal.length, profile: !!c.profile };
 }
 // Efface TOUT ce que l'app garde sur cet appareil : données, réglages (clé Gemini personnelle, accès IA partagé du clinicien),
@@ -227,6 +337,7 @@ export function eraseLocal(): void {
   LS.del(key());
   cache = emptyCache();
   for (const k of LOCAL_KEYS) LS.del(k);
+  if (user) LS.del(PENDING + user.uid);
   try {
     sessionStorage.removeItem('mobilis.rxCheck');
   } catch {
@@ -247,22 +358,19 @@ export async function deleteCloudData(): Promise<number> {
 }
 // Supprime une séance / une entrée du journal (appareil + compte)
 export async function deleteSession(id: string | number): Promise<void> {
-  cache = cache || emptyCache();
-  cache.sessions = cache.sessions.filter((s) => s.id !== id);
-  LS.set(key(), cache);
-  if (isCloud()) {
-    try {
-      await cloud.removeSession((user as AppUser).uid, String(id));
-    } catch (e) {
-      console.warn(e);
-    }
-  }
+  const c = ready() ?? (await loadData());
+  c.sessions = c.sessions.filter((s) => String(s.id) !== String(id));
+  LS.set(key(), c);
+  await push((p) => {
+    p.del[String(id)] = stamp();
+    Reflect.deleteProperty(p.put, String(id));
+  });
 }
 export async function deleteJournal(day: string): Promise<void> {
-  const c = cache as Cache;
+  const c = ready() ?? (await loadData());
   c.journal = (c.journal || []).filter((j) => j.day !== day);
   LS.set(key(), c);
-  await saveUserDoc({ journal: c.journal });
+  await pushUser('journal');
 }
 
 // ---------- Code clinicien : recherche avec délai ----------
@@ -442,9 +550,9 @@ export async function listMyRx(): Promise<CloudDoc[]> {
 
 export async function pushProgress(code: string | null | undefined, summary: CloudDoc): Promise<void> {
   if (!isCloud() || !code) return;
-  try {
-    await cloud.putProgress(code, (user as AppUser).uid, summary);
-  } catch (e) {
-    console.warn('Partage du suivi impossible', e);
-  }
+  await settle(
+    cloud
+      .putProgress(code, (user as AppUser).uid, summary)
+      .catch((e: unknown) => console.warn('Partage du suivi impossible', e)),
+  );
 }

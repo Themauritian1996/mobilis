@@ -17,8 +17,14 @@ import {
 export const pathologyById = (id: string | undefined): PathologyDef | undefined => PATHOLOGIES.find((p) => p.id === id);
 const DAY = 86400000;
 
+/** Numéro du jour local (jours entiers) : sans effet de l'heure ni des changements d'heure. */
+const dayNumber = (ts: number): number => {
+  const d = new Date(ts);
+  return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY);
+};
+// Semaine du programme : change à minuit (jours du calendrier), pas à l'heure où le programme a été créé
 export function weekNumber(profile: Pick<Profile, 'startDate'>, now: number = Date.now()): number {
-  return Math.max(1, Math.floor((now - (profile.startDate || now)) / (7 * DAY)) + 1);
+  return Math.max(1, Math.floor((dayNumber(now) - dayNumber(profile.startDate || now)) / 7) + 1);
 }
 export function calendarPhase(week: number): 1 | 2 | 3 {
   return week <= 2 ? 1 : week <= 6 ? 2 : 3;
@@ -240,7 +246,8 @@ export const swappedFrom = (profile: Profile, id: string): string | null =>
 export function levelOf(profile: Profile, id: string): number {
   const pe = protocolActive(profile) ? protocolEntry(profile, id) : null;
   const lv = profile.levels?.[id] ?? pe?.level ?? profile.baseLevel ?? startLevel(profile.irritability);
-  return pe?.maxLevel ? Math.min(lv, pe.maxLevel) : lv; // phase protégée : niveau plafonné
+  const top = profile.maxLevel?.[id] || pe?.maxLevel; // plafond du clinicien, sinon de la phase protégée
+  return top ? Math.min(lv, top) : lv;
 }
 
 // Réglages du patient avant la séance : pour aujourd'hui seulement (todayOver) ou permanents (doseOver)
@@ -343,6 +350,10 @@ export function lastItem(
   return best;
 }
 
+/** Limite de douleur en vigueur : celle de la phase post-op, sinon de la pathologie. Même valeur affichée et appliquée. */
+export const painLimit = (profile: Profile, now: number = Date.now()): number =>
+  protocolStatus(profile, now)?.painMax ?? pathologyById(profile.pathology)?.painMax ?? 4;
+
 // Règle de progression après chaque exercice (échelle de difficulté 1 très facile … 5 trop difficile)
 // reason : pain | hard | easy | steady | locked | max | flare
 export interface LevelAdjustment {
@@ -356,9 +367,8 @@ export function adjustLevel(
   sessions: readonly Session[],
   checkin?: string | null,
 ): LevelAdjustment {
-  const path = pathologyById(profile.pathology);
   const pst = protocolStatus(profile);
-  const painMax = pst ? pst.painMax : (path?.painMax ?? 4);
+  const painMax = painLimit(profile);
   const cur = levelOf(profile, item.id);
   const pEntry = pst ? protocolEntry(profile, item.id) : null;
   const cap = Math.max(1, Math.min(5, profile.maxLevel?.[item.id] ?? pEntry?.maxLevel ?? 5));
@@ -381,7 +391,15 @@ export function adjustLevel(
   let up = false;
   if (d <= 2 && okQ(q) && calm(item)) {
     const p = prior.slice(-1)[0];
-    up = !!p && (p.difficulty as number) <= 2 && calm(p) && okQ(itemQuality(p)) && fullEnough(p) && fullEnough(item);
+    // Difficulté non saisie (séance ajoutée à la main) : ce n'est pas « facile »
+    up =
+      !!p &&
+      typeof p.difficulty === 'number' &&
+      p.difficulty <= 2 &&
+      calm(p) &&
+      okQ(itemQuality(p)) &&
+      fullEnough(p) &&
+      fullEnough(item);
   } else if (d === 3 && okQ(q) && calm(item)) {
     const p = prior.slice(-2);
     up =
@@ -396,6 +414,12 @@ export function adjustLevel(
   return { level: cur, change: 0, reason: 'steady' };
 }
 
+/** Phase déjà changée par la revue dans les 7 derniers jours (`phaseAt`) : une seule phase à la fois, puis une semaine de suivi. */
+const phaseSettling = (profile: Profile, now: number): boolean => {
+  const at = typeof profile['phaseAt'] === 'number' ? profile['phaseAt'] : 0;
+  return at > 0 && at >= (profile.rxAt || 0) && at >= (profile.startDate || 0) && dayNumber(now) - dayNumber(at) < 7;
+};
+
 export interface WeeklyReview {
   week: number;
   phase: number;
@@ -407,6 +431,7 @@ export function weeklyReview(profile: Profile, sessions: readonly Session[], now
   if (pst) return { week: pst.week, phase: Math.min(3, pst.phaseIndex + 1), protocol: true }; // le protocole est piloté par la date de chirurgie
   const week = weekNumber(profile, now);
   if (profile.lockPhase) return { week, phase: profile.phase || 1 };
+  if (phaseSettling(profile, now)) return { week, phase: profile.phase || 1 };
   const target = calendarPhase(week);
   const path = pathologyById(profile.pathology);
   const last7 = sessions.filter((s) => now - s.date < 7 * DAY);
@@ -469,7 +494,7 @@ export function nextPhaseInfo(profile: Profile, sessions: readonly Session[], no
     phase,
     painMax,
     locked: !!profile.lockPhase,
-    weeksLeft: Math.max(0, needWeek - week),
+    weeksLeft: Math.max(phaseSettling(profile, now) ? 1 : 0, needWeek - week),
     sessionsNeeded: Math.max(0, 2 - last7.length),
     painOk: !pains.length || (avg(pains) as number) <= painMax,
     painAvg: avg(pains),
@@ -488,10 +513,14 @@ export function weeklyStats(profile: Profile | null | undefined, sessions: reado
   const out: { week: number; sessions: number; pain: number[]; quality: number[]; difficulty: number[] }[] = [];
   const res: WeekRow[] = [];
   if (!profile?.startDate) return res;
+  const days = new Set<string>();
   for (const s of sessions) {
+    if (dayNumber(s.date) < dayNumber(profile.startDate)) continue; // programme précédent : pas dans la semaine 1 du nouveau
     const w = weekNumber(profile, s.date);
     const row = out[w - 1] || (out[w - 1] = { week: w, sessions: 0, pain: [], quality: [], difficulty: [] });
-    row.sessions++;
+    // Prévu = jours par semaine : deux séances le même jour ne comptent qu'une fois
+    if (!days.has(todayKey(s.date))) row.sessions++;
+    days.add(todayKey(s.date));
     for (const i of s.items) {
       if (i.pain !== undefined && i.pain !== null) row.pain.push(i.pain);
       if (i.difficulty !== undefined && i.difficulty !== null) row.difficulty.push(i.difficulty);
@@ -619,7 +648,7 @@ export function monthAdherence(
 
 // Résumé partagé avec le clinicien (aucune vidéo, aucune donnée inutile)
 export function progressSummary(profile: Profile, sessions: readonly Session[], now: number = Date.now()) {
-  const last7 = sessions.filter((s) => now - s.date < 7 * DAY);
+  const last7 = sessions.filter((s) => dayNumber(now) - dayNumber(s.date) < 7);
   const pains = last7
     .flatMap((s) => s.items.map((i) => i.pain))
     .filter((x): x is number => x !== undefined && x !== null);
@@ -630,17 +659,21 @@ export function progressSummary(profile: Profile, sessions: readonly Session[], 
     name: profile.name || '',
     week: weekNumber(profile, now),
     phase: profile.phase || 1,
-    sessions7: last7.length,
+    sessions7: new Set(last7.map((s) => todayKey(s.date))).size,
     planned: plannedPerWeek(profile),
     pain7: pains.length ? +(avg(pains) as number).toFixed(1) : null,
     quality7: qs.length ? Math.round((avg(qs) as number) * 100) : null,
     levels: profile.levels || {},
     flare: inFlare(profile, now),
     ex: exerciseSummary(profile, sessions),
-    last: sessions
-      .slice(-5)
-      .reverse()
-      .map((s) => ({ date: s.date, n: s.items.length, pain: avg(s.items.map((i) => i.pain) as number[]) })),
+    last: [...sessions]
+      .sort((a, b) => b.date - a.date)
+      .slice(0, 5)
+      .map((s) => ({
+        date: s.date,
+        n: s.items.length,
+        pain: avg(s.items.map((i) => i.pain).filter((x): x is number => typeof x === 'number')),
+      })),
     notes: recentNotes(sessions, 5),
     ...promSummary(profile),
     ...protocolSummary(profile, now),
@@ -663,6 +696,7 @@ function protocolSummary(profile: Profile, now: number): Record<string, unknown>
       criteriaConfirmed: st.criteriaConfirmed,
       nextPhaseInWeeks: st.nextPhaseInWeeks,
       preop: st.preop,
+      painMax: st.painMax,
     },
   };
 }

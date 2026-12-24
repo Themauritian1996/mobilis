@@ -305,10 +305,12 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
   const item = P.todaysProgram(prof).find((x: { id: string }) => x.id === id);
   const level: number = item ? item.level : P.levelOf(prof, id);
   const dose = (item ? item.dose : P.doseFor(id, level, P.inFlare(prof))) as DoseLike;
-  const path = P.pathologyById(prof['pathology']) || {
+  const pathology = P.pathologyById(prof['pathology']) || {
     name: { fr: 'Exercice libre', en: 'Free exercise' },
     painMax: 4,
   };
+  // Post-op : limite de douleur de la phase, la même que celle appliquée à la progression (program.adjustLevel)
+  const path = { ...pathology, painMax: P.painLimit(prof) };
   const planes = ex.track ? Object.keys(ex.track.planes) : [];
   const handEx = ex.track?.kind === 'hand'; // poignet / main / pouce : suivi des 21 points de la main
   const fine = fineKind(ex);
@@ -2574,7 +2576,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       if (needCheckin) sess.checkin = fb.checkin;
       const { item: it, adj } = finishItem(
         { id, level, sets, pain: fb.pain, difficulty: fb.difficulty, note: fb.note },
-        prof,
+        curProfile(), // programme peut-être mis à jour par le clinicien pendant l'exercice
         all,
         sess.checkin as string | undefined,
         sess.items,

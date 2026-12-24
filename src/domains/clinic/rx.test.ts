@@ -163,6 +163,17 @@ describe('rx (prescription du clinicien)', () => {
     expect(X.watchCount([])).toBe(0);
   });
 
+  it('patient post-op : la limite de douleur est celle de sa phase, pas celle de la pathologie', () => {
+    const def = X.PATHOLOGY_LIST.find((p) => p.painMax)!;
+    const rx = { pathology: def.id };
+    const max = def.painMax!;
+    const postop = { sessions7: 3, planned: 3, pain7: max, protocol: { painMax: max - 1 } };
+    expect(X.patientPainMax(rx, postop)).toBe(max - 1);
+    expect(X.patientPainMax(rx, { protocol: {} })).toBe(max); // résumé partagé par une ancienne version
+    expect(X.watchCount([{ ...rx, patients: [postop] }])).toBe(1);
+    expect(X.watchCount([{ ...rx, patients: [{ sessions7: 3, planned: 3, pain7: max }] }])).toBe(0);
+  });
+
   it('patientFileBase et regionExercises', () => {
     expect(X.patientFileBase('Jean Dupont')).toBe('jean-dupont');
     expect(X.patientFileBase('Éloïse')).toBe('e-loi-se');

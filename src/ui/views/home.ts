@@ -67,7 +67,7 @@ async function weeklyMaybe(): Promise<void> {
   const rv = P.weeklyReview(prof, sessions());
   if (rv.phase !== (prof.phase || 1)) {
     const up = rv.phase > (prof.phase || 1);
-    await patchProfile({ phase: rv.phase });
+    await patchProfile({ phase: rv.phase, phaseAt: Date.now() });
     toast(`${t('phase')} ${rv.phase} · ${t('phaseName' + rv.phase)}${up ? ' ↑' : ' ↓'}`, 3500);
     void syncProgress();
     render();

@@ -196,16 +196,25 @@ export function matchesAlertFilter(alerts: readonly PatientAlert[], filter: Pati
   return alerts.some((a) => a.kind === 'inactive');
 }
 
+/** Options d'une liste de patients : la limite de douleur peut dépendre du patient (phase post-op). */
+export type ListAlertOptions<T> = Omit<AlertOptions, 'painMax'> & {
+  readonly painMax?: AlertOptions['painMax'] | ((p: T) => number | null);
+};
+const optsFor = <T>(o: ListAlertOptions<T>, p: T): AlertOptions => ({
+  ...o,
+  painMax: typeof o.painMax === 'function' ? o.painMax(p) : o.painMax,
+});
+
 /** Retourne une nouvelle liste triée par priorité d'alerte décroissante (ordre d'origine conservé en cas d'égalité). */
 export function sortPatientsByAlerts<T extends AlertPatientInput>(
   patients: readonly T[],
-  opts: AlertOptions = {},
+  opts: ListAlertOptions<T> = {},
 ): T[] {
   return patients
     .map((patient, index) => ({
       patient,
       index,
-      priority: alertPriority(evaluatePatientAlerts(patient, opts)),
+      priority: alertPriority(evaluatePatientAlerts(patient, optsFor(opts, patient))),
     }))
     .sort((a, b) => b.priority - a.priority || a.index - b.index)
     .map((entry) => entry.patient);
@@ -215,10 +224,12 @@ export function sortPatientsByAlerts<T extends AlertPatientInput>(
 export function filterPatientsByAlert<T extends AlertPatientInput>(
   patients: readonly T[],
   filter: PatientAlertFilter,
-  opts: AlertOptions = {},
+  opts: ListAlertOptions<T> = {},
 ): T[] {
   if (filter === 'all') return [...patients];
-  return patients.filter((patient) => matchesAlertFilter(evaluatePatientAlerts(patient, opts), filter));
+  return patients.filter((patient) =>
+    matchesAlertFilter(evaluatePatientAlerts(patient, optsFor(opts, patient)), filter),
+  );
 }
 
 /** Compte les patients par catégorie d'alerte pour le tableau de bord clinicien. */

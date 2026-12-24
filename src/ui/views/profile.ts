@@ -331,6 +331,7 @@ export function viewProfile(): void {
     try {
       const r = await store.importData(await f.text(), { replaceProfile: !profile()?.pathology });
       state.data = await store.loadData();
+      applyTheme(); // réglages d'affichage de la sauvegarde
       toast(t('bkOk', { n: r.sessions }), 4000);
       go('#/home');
     } catch (err) {

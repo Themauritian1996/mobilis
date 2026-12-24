@@ -26,6 +26,7 @@ import {
   newRxForm,
   pathologyOf,
   patientFileBase,
+  patientPainMax,
   PATHOLOGY_LIST,
   qrSvg,
   regionExercises,
@@ -200,7 +201,7 @@ interface Patient extends WatchedPatient {
   week: number;
   phase: number;
   quality7?: number | null;
-  protocol?: { week: number; phase: number; phases: number; preop?: boolean; blocked?: boolean };
+  protocol?: { week: number; phase: number; phases: number; preop?: boolean; blocked?: boolean; painMax?: number };
   prom?: unknown[];
   rom?: unknown[];
   notes?: { date: number; ex: string; pain?: number | null; text: string }[];
@@ -256,14 +257,16 @@ export async function viewClinic(): Promise<void> {
   const watch = watchCount(list);
   const strip = `<div class="statstrip"><div><b>${list.length}</b><span>${ds('dsRx')}</span></div><div><b>${allPts.length}</b><span>${ds('dsFollow')}</span></div><div class="${watch ? 'watch' : ''}"><b>${watch}</b><span>${ds('dsWatch')}</span></div></div>`;
   const summary = summarizeAlerts(
-    list.flatMap((rx) =>
-      (rx.patients || []).map((patient) => ({ patient, painMax: pathologyOf(rx.pathology)?.painMax ?? null })),
-    ),
+    list.flatMap((rx) => (rx.patients || []).map((patient) => ({ patient, painMax: patientPainMax(rx, patient) }))),
     now,
   );
   const rxPriority = (rx: RxListItem): number => {
-    const painMax = pathologyOf(rx.pathology)?.painMax ?? null;
-    return Math.max(0, ...(rx.patients || []).map((p) => alertPriority(evaluatePatientAlerts(p, { painMax, now }))));
+    return Math.max(
+      0,
+      ...(rx.patients || []).map((p) =>
+        alertPriority(evaluatePatientAlerts(p, { painMax: patientPainMax(rx, p), now })),
+      ),
+    );
   };
   const sortRx = (items: readonly RxListItem[]): RxListItem[] =>
     items
@@ -272,8 +275,6 @@ export async function viewClinic(): Promise<void> {
       .map((x) => x.rx);
 
   const card = (rx: RxListItem, pts: readonly Patient[]): string => {
-    const painMax = pathologyOf(rx.pathology)?.painMax ?? 4;
-    const alertPainMax = pathologyOf(rx.pathology)?.painMax ?? null;
     const cols = `<div class="pt-cols"><span>${t('patient')}</span><span>${t('sessions7')}</span><span>${t('avgPain')}</span><span>${t('quality')}</span></div>`;
     return `<article class="card rx-card"><header class="rx-head"><div class="grow"><h3>${esc(tr(pathologyOf(rx.pathology)?.name))}</h3>
         <div class="rx-meta">${rx.code ? `<b class="tnum">${store.fmtCode(rx.code)}</b> · ` : ''}${t('phase')} ${rx.phase}${rx.auto ? '' : ' · ' + t('locked')} · ${tp('nEx', (rx.ids || []).length)}${rx.lang && rx.lang !== 'fr' ? ' · ' + esc(langInfo(rx.lang)?.name) : ''}${rx.label ? '<br>' + esc(rx.label) : ''}</div></div>
@@ -283,7 +284,8 @@ export async function viewClinic(): Promise<void> {
           ? `<div class="pt-table">${cols}${pts
               .map((p) => {
                 const adh = p.planned ? Math.round((p.sessions7 / p.planned) * 100) : 0;
-                const alerts = evaluatePatientAlerts(p, { painMax: alertPainMax, now });
+                const painMax = patientPainMax(rx, p) ?? 4;
+                const alerts = evaluatePatientAlerts(p, { painMax: patientPainMax(rx, p), now });
                 return `<div class="pt" data-pt="${esc(p.uid || p.updated)}"><div class="pt-row"><div class="who"><b>${esc(p.name || t('patient'))}${p.flare ? ` <span class="chip sm neg">${t('flareShort')}</span>` : ''}${alertChipsHtml(p, alerts)}</b><small>${t('week')} ${p.week} · ${t('phase')} ${p.phase} · ${t('updated')} ${fmtDate(p.updated)}</small></div>
             <span class="v ${adh >= 80 ? 'pos' : adh < 50 ? 'neg' : ''}">${p.sessions7}/${p.planned}</span><span class="v ${!isNil(p.pain7) && p.pain7 > painMax ? 'neg' : ''}">${p.pain7 ?? '–'}</span><span class="v">${!isNil(p.quality7) ? p.quality7 + '%' : '–'}</span></div>
           <div class="pt-x">${p.protocol ? `<div class="toggle"><span class="small"><b>${esc(t('ig_protoWeek', { n: p.protocol.week, a: p.protocol.phase, b: p.protocol.phases }))}</b>${p.protocol.preop ? '' : p.protocol.blocked ? ` · <span class="neg">${t('pr_blocked')}</span>` : ''}</span></div>` : ''}
@@ -323,7 +325,7 @@ export async function viewClinic(): Promise<void> {
       : '';
 
     const visiblePatients = (rx: RxListItem): Patient[] => {
-      const painMax = pathologyOf(rx.pathology)?.painMax ?? null;
+      const painMax = (p: Patient): number | null => patientPainMax(rx, p);
       const filtered = filterPatientsByAlert(rx.patients || [], clinicFilter, { painMax, now });
       return sortPatientsByAlerts(filtered, { painMax, now });
     };
