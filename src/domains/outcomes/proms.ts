@@ -53,6 +53,9 @@ export interface PromLogEntry {
   readonly id: string;
   readonly ts?: number;
   readonly score?: number | null;
+  readonly answers?: PromAnswers;
+  /** Questionnaire personnalisé : échelle, calcul et nombre de questions au moment de la réponse (voir `scoringKey`). */
+  readonly scoring?: string | undefined;
 }
 
 export interface DueEntry {
@@ -337,6 +340,30 @@ export function due(
 }
 
 // ---------- Tendance ----------
+/** Échelle, calcul et nombre de questions d'un questionnaire personnalisé (le clinicien peut le modifier sans changer son id). */
+export const scoringKey = (def: InstrumentDef | null | undefined): string | undefined =>
+  def?.kind === 'custom' ? `${def.options.min}-${def.options.max}|${def.mode}|${def.items.length}` : undefined;
+/** Score comparable à la version actuelle ? Un 7/10 ne se compare pas à un 2/4 après un changement d'échelle. */
+function comparable(def: InstrumentDef | null | undefined, l: PromLogEntry): boolean {
+  if (def?.kind !== 'custom') return true;
+  if (l.scoring) return l.scoring === scoringKey(def);
+  // Anciennes passations sans cette information : écartées seulement si les réponses prouvent une autre version.
+  const { min, max } = def.options;
+  return (
+    !l.answers || (l.answers.length === def.items.length && l.answers.every((v) => isNil(v) || (v >= min && v <= max)))
+  );
+}
+/** Passations avec score d'un questionnaire, comparables à sa version actuelle, de la plus ancienne à la plus récente. */
+export const scoredRows = (
+  log: readonly PromLogEntry[] | null | undefined,
+  id: string,
+  def?: InstrumentDef | null,
+): (PromLogEntry & { score: number; ts: number })[] =>
+  (log || [])
+    .filter((l): l is PromLogEntry & { score: number; ts: number } => l.id === id && typeof l.score === 'number')
+    .filter((l) => comparable(def, l))
+    .sort((a, b) => a.ts - b.ts);
+
 // -> { n, baseline, last, delta, improvement, mcidReached, worsened, lastTs }. delta = last − baseline (signe brut).
 // improvement = amélioration dans le bon sens (positive = mieux). mcidReached : amélioration ≥ DMCI (ou niveau atteint pour PGIC).
 export function trend(
@@ -345,9 +372,7 @@ export function trend(
   def?: InstrumentDef | null,
 ): TrendResult {
   def = def || INSTRUMENTS[id];
-  const rows = (log || [])
-    .filter((l): l is PromLogEntry & { score: number; ts: number } => l.id === id && typeof l.score === 'number')
-    .sort((a, b) => a.ts - b.ts);
+  const rows = scoredRows(log, id, def);
   const base: Mutable<TrendResult> = {
     n: rows.length,
     baseline: null,
@@ -407,9 +432,8 @@ export function summaryPart(
       const def = instrumentDef(id, custom);
       if (!def) return null;
       const tr_ = trend(log, id, def);
-      const series = log
-        .filter((l): l is PromLogEntry & { score: number; ts: number } => l.id === id && typeof l.score === 'number')
-        .sort((a, b) => a.ts - b.ts)
+      if (def.kind === 'custom' && !tr_.n) return null;
+      const series = scoredRows(log, id, def)
         .slice(-12)
         .map((l): readonly [number, number] => [l.ts, l.score]);
       return { id, name: def.name, ...tr_, higherIsBetter: def.higherIsBetter, range: def.range, series };

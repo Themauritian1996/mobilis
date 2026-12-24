@@ -53,6 +53,7 @@ interface PromLogEntry extends LogEntry {
   score?: number | null;
   sub?: Record<string, unknown> | undefined;
   acts?: string[] | undefined;
+  scoring?: string | undefined;
 }
 interface PromProfile extends Profile {
   promPlan?: PromPlanItem[] | undefined;
@@ -402,6 +403,8 @@ export function viewProm($app: Host, id: string): void {
     saving = true;
     const entry: PromLogEntry = { id, ts: Date.now(), answers, score: r.score };
     if (r.sub) entry.sub = r.sub;
+    const scoring = M.scoringKey(def as Parameters<typeof M.scoringKey>[0]);
+    if (scoring) entry.scoring = scoring;
     if (def.id === 'activities') entry.acts = def.items.map((x) => tr(x.text));
     const log = [...((profile() as PromProfile | undefined)?.promLog || []), entry];
     try {
@@ -516,10 +519,8 @@ export function viewPromHistory($app: Host): void {
       const def = defOf(id, ctx.custom);
       if (!def) return '';
       const tn = M.trend(log, id, def) as PromTrend;
-      const series = log
-        .filter((l) => l.id === id && typeof l.score === 'number')
-        .sort((a, b) => a.ts - b.ts)
-        .map((l): [number, number] => [l.ts, l.score as number]);
+      if (def.kind === 'custom' && !tn.n) return '';
+      const series = M.scoredRows(log, id, def).map((l): [number, number] => [l.ts, l.score]);
       return `<div class="card prom-hist"><div class="row between"><b>${esc(nameOf(def))}</b>${tn.mcidReached ? `<span class="chip pos sm">${icon('check', 12)} ${t('pmMcidBadge')}</span>` : ''}</div>
       <div class="row" style="gap:18px;margin:8px 0"><div><div class="small muted">${t('pmLast')}</div><div class="prom-mid tnum">${num(tn.last)}</div></div>
         ${!isNil(tn.delta) ? `<div><div class="small muted">${t('pmVsStart')}</div><div class="prom-mid tnum ${(tn.improvement ?? 0) > 0 ? 'pos' : (tn.improvement ?? 0) < 0 ? 'neg' : ''}">${tn.delta > 0 ? '+' : ''}${num(tn.delta)}</div></div>` : ''}</div>

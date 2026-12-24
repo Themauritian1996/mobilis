@@ -11,6 +11,7 @@ import {
   nItemsOf,
   resolveDef,
   score,
+  scoringKey,
   suggestFor,
   summaryPart,
   trend,
@@ -248,5 +249,29 @@ describe('échéances : une seule fois et changement d’heure', () => {
     const log = [{ id: 'sleep', ts: new Date(2026, 9, 26, 0, 30).getTime(), score: 3 }]; // heure normale le 1er nov.
     expect(due(plan, log, at(10, 1), new Date(2026, 10, 1, 12).getTime())).toEqual([]);
     expect(due(plan, log, at(10, 1), new Date(2026, 10, 2, 0, 5).getTime())[0]?.overdueDays).toBe(0);
+  });
+});
+
+describe('questionnaire personnalisé modifié par le clinicien (même identifiant)', () => {
+  const v = (scale: string, n = 2) => ({
+    id: 'c_1',
+    title: 'X',
+    scale,
+    score: 'mean',
+    questions: Array.from({ length: n }, (_, i) => 'q' + i),
+  });
+  const old = { id: 'c_1', ts: 1, score: 7, answers: [7, 7] }; // échelle 0–10
+  const recent = { id: 'c_1', ts: 2, score: 2, answers: [2, 2], scoring: scoringKey(customToDef(v('likert'))) };
+  it('0–10 devenu 0–4 : 7/10 n’est pas comparé à 2/4', () => {
+    const t = trend([old, recent], 'c_1', customToDef(v('likert')));
+    expect(t).toMatchObject({ n: 1, baseline: 2, last: 2, improvement: null });
+    const p = summaryPart({ promLog: [old, recent], promCustom: [v('likert')] }).prom[0]!;
+    expect(p.series).toEqual([[2, 2]]);
+  });
+  it('version inchangée : anciennes passations toujours comparées, 0 compris', () => {
+    const def = customToDef(v('0-10'));
+    const rows = [old, { id: 'c_1', ts: 2, score: 0, answers: [0, null], scoring: scoringKey(def) }];
+    expect(trend(rows, 'c_1', def)).toMatchObject({ n: 2, delta: -7, improvement: 7 });
+    expect(trend([{ id: 'c_1', ts: 1, score: 5 }, rows[1]!], 'c_1', def).n).toBe(2);
   });
 });
