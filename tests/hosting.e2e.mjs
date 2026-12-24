@@ -6,6 +6,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import https from 'node:https';
+import os from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -23,24 +26,31 @@ const csp = fs.readFileSync(path.join(DIST, '_headers'), 'utf8').match(/Content-
 const TYPES = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', json: 'application/json', webmanifest: 'application/manifest+json', woff2: 'font/woff2', png: 'image/png', wasm: 'application/wasm' };
 const type = (f) => TYPES[f.split('.').pop()] || 'application/octet-stream';
 
-let offline = false;
-const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
-const ctx = await browser.newContext({ serviceWorkers: 'allow', locale: 'fr-CA', viewport: { width: 390, height: 844 } });
-await ctx.route('**/*', (route) => {
-  const u = new URL(route.request().url());
-  if (offline) return route.abort('internetdisconnected');
-  if (u.origin === OLD) {
-    const f = path.join(ROOT, 'tools/ancienne-adresse', u.pathname.endsWith('/') ? u.pathname + 'index.html' : u.pathname);
-    return fs.existsSync(f) ? route.fulfill({ body: fs.readFileSync(f), contentType: type(f) }) : route.fulfill({ status: 404, body: '' });
-  }
-  if (u.origin === NEW) {
-    if (u.pathname === '/index.html') return route.fulfill({ status: 308, headers: { location: '/' } });
-    const f = path.join(DIST, u.pathname === '/' ? 'index.html' : u.pathname);
-    if (!fs.existsSync(f)) return route.fulfill({ status: 404, body: '' });
-    return route.fulfill({ body: fs.readFileSync(f), contentType: type(f), headers: { 'Content-Security-Policy': csp } });
-  }
-  return route.abort();
+// Vrai serveur HTTPS local pour les deux adresses (certificat jetable) : rien ne part vers les sites réels, même pour le
+// service worker, que l'interception de Playwright ne couvre pas partout.
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mobilis-e2e-'));
+const crt = path.join(tmp, 'c.pem'), keyf = path.join(tmp, 'k.pem');
+execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=localhost', '-keyout', keyf, '-out', crt], { stdio: 'ignore' });
+const seen = new Set();
+const server = https.createServer({ key: fs.readFileSync(keyf), cert: fs.readFileSync(crt) }, (rq, rs) => {
+  const u = new URL(rq.url, `https://${rq.headers.host}`);
+  seen.add(u.host);
+  const send = (f, h = {}) => {
+    if (!fs.existsSync(f) || !fs.statSync(f).isFile()) { rs.writeHead(404); return rs.end(); }
+    rs.writeHead(200, { 'Content-Type': type(f), 'Cache-Control': 'no-store', ...h });
+    rs.end(fs.readFileSync(f));
+  };
+  if (u.origin === OLD) return send(path.join(ROOT, 'tools/ancienne-adresse', u.pathname.endsWith('/') ? u.pathname + 'index.html' : u.pathname));
+  if (u.origin !== NEW) { rs.writeHead(502); return rs.end(); }
+  if (u.pathname === '/index.html') { rs.writeHead(308, { location: '/' }); return rs.end(); }
+  send(path.join(DIST, u.pathname === '/' ? 'index.html' : u.pathname), { 'Content-Security-Policy': csp });
 });
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const browser = await chromium.launch({
+  executablePath: exe,
+  args: ['--no-sandbox', '--no-proxy-server', '--ignore-certificate-errors', `--host-resolver-rules=MAP *:443 127.0.0.1:${server.address().port}`],
+});
+const ctx = await browser.newContext({ serviceWorkers: 'allow', locale: 'fr-CA', viewport: { width: 390, height: 844 }, ignoreHTTPSErrors: true });
 const violations = [];
 ctx.on('console', (m) => { if (/Content Security Policy/i.test(m.text())) violations.push(m.text()); });
 
@@ -98,11 +108,13 @@ await page.evaluate(() => navigator.serviceWorker.ready.then(() => 1));
 await page.waitForTimeout(500);
 const red = await page.evaluate(async () => { const r = await caches.match(new URL('index.html', location.href).href); return r && { ok: r.ok, redirected: r.redirected }; });
 assert.deepEqual(red, { ok: true, redirected: false }, 'copie hors ligne utilisable pour une navigation');
-offline = true;
+server.closeAllConnections();
+await new Promise((r) => { server.close(r); server.closeAllConnections(); }); // plus de réseau
 const off = await ctx.newPage();
 await off.goto(`${NEW}/?hors-ligne=1`);
 await off.waitForSelector('#app, main', { state: 'attached' });
 assert.match(await off.title(), /Mobilis/);
 assert.deepEqual(violations, [], 'aucune violation de la CSP');
 await browser.close();
+fs.rmSync(tmp, { recursive: true, force: true });
 console.log('Hébergement (bout en bout) : OK');
