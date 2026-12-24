@@ -3,6 +3,7 @@
 // dataFromSummary, summaryPart, rxExtrasReport. L'affichage est dans src/ui/views/report.ts ; le PDF dans report-pdf.ts.
 import type { Localized } from '../../core/i18n/engine.ts';
 import * as P from '../rehab/program.ts';
+import { dayAfter } from './rom.ts';
 import type { JournalEntry, Profile, Session } from '../rehab/types.ts';
 import {
   EXERCISES,
@@ -42,7 +43,7 @@ export function reportDue(p: Profile | null | undefined, now: number = Date.now(
   if (!(every > 0)) return false;
   const base = lastReportTs(p) ?? startOf(p);
   if (!base) return false;
-  return now >= base + every * 7 * DAY;
+  return now >= dayAfter(base, every * 7);
 }
 /** Période couverte par le prochain rapport : depuis le dernier rapport (sinon depuis le début) jusqu'à maintenant. */
 export function reportPeriod(
