@@ -19,7 +19,7 @@ import {
   migrateSessions,
   parseBackup,
 } from './local/migrations.ts';
-import { clearPendingRx, type RxAi } from './local/settings.ts';
+import { backupSettings, clearPendingRx, restoreSettings, type RxAi } from './local/settings.ts';
 import type { StoredData, StoredJournalEntry, StoredProfile, StoredSession } from './local/stored.ts';
 
 export * from './local/settings.ts';
@@ -300,7 +300,7 @@ export async function saveSession(session: StoredSession): Promise<void> {
 
 // Sauvegarde (fichier JSON) : profil + séances + journal, sans clé ni jeton
 export function exportData(): string {
-  return makeBackup({ ...cache, user: user?.email || 'local' });
+  return makeBackup({ ...cache, user: user?.email || 'local', settings: backupSettings() });
 }
 // Restauration : fusionne dans les données actuelles (séances par id, journal par jour). Retourne { sessions, journal, profile }.
 export async function importData(
@@ -312,6 +312,7 @@ export async function importData(
   const c = cache as Cache;
   const merged = mergeBackup(c, bk, { replaceProfile });
   const before = c.sessions.length;
+  if (replaceProfile || !c.profile) restoreSettings(bk.settings); // nouvel appareil : réglages de l'ancien
   c.profile = merged.profile;
   c.sessions = merged.sessions;
   c.journal = merged.journal;

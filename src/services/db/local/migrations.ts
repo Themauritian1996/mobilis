@@ -61,7 +61,8 @@ export function makeBackup({
   sessions,
   journal,
   user,
-}: Partial<StoredData> & { user?: string | undefined } = {}): string {
+  settings,
+}: Partial<StoredData> & { user?: string | undefined; settings?: object | undefined } = {}): string {
   return JSON.stringify(
     {
       app: BACKUP_APP,
@@ -71,14 +72,21 @@ export function makeBackup({
       profile: profile || null,
       sessions: sessions || [],
       journal: journal || [],
+      ...(settings ? { settings } : {}),
     },
     null,
     2,
   );
 }
 // Lit un fichier de sauvegarde (aussi l'ancien export sans « app »). Retourne { profile, sessions, journal } ou lève une erreur.
-export function parseBackup(text: string): StoredData {
-  let d: { app?: unknown; profile?: StoredProfile | null; sessions?: unknown; journal?: unknown } | null;
+export function parseBackup(text: string): StoredData & { settings?: unknown } {
+  let d: {
+    app?: unknown;
+    profile?: StoredProfile | null;
+    sessions?: unknown;
+    journal?: unknown;
+    settings?: unknown;
+  } | null;
   try {
     d = JSON.parse(text);
   } catch {
@@ -91,7 +99,12 @@ export function parseBackup(text: string): StoredData {
     delete profile.geminiKey;
     delete profile.sharedAI;
   }
-  return { profile, sessions: migrateSessions(d.sessions), journal: migrateJournal(d.journal) };
+  return {
+    profile,
+    sessions: migrateSessions(d.sessions),
+    journal: migrateJournal(d.journal),
+    ...(d.settings ? { settings: d.settings } : {}),
+  };
 }
 
 interface TsLogEntry {

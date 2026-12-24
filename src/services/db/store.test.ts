@@ -183,3 +183,24 @@ describe('store : changement de compte', () => {
     expect((await S.loadData()).sessions.map((s) => s.id)).toEqual(['s1', 's2']);
   });
 });
+
+describe('sauvegarde et restauration', () => {
+  it('les réglages d’affichage et de voix suivent ; jamais la clé IA ni les consentements', async () => {
+    await start('u1');
+    await S.saveProfile({ role: 'patient', pathology: 'oa_knee' });
+    S.saveSettings({ textSize: 130, countPartial: false, weekStart: 1, geminiKey: 'SECRET', imageConsent: true });
+    const file = S.exportData();
+    expect(file).not.toContain('SECRET');
+    expect(file).not.toContain('imageConsent');
+    mem.clear();
+    net.users.clear();
+    await start('u2');
+    await S.importData(file, { replaceProfile: true });
+    expect(S.settings()).toMatchObject({ textSize: 130, countPartial: false, weekStart: 1, geminiKey: '' });
+    // Fichier abîmé ou fusion dans un profil existant : réglages actuels gardés
+    await S.importData(file.replace('130', '"x"'), { replaceProfile: true });
+    S.saveSettings({ textSize: 100 });
+    await S.importData(file);
+    expect(S.settings().textSize).toBe(100);
+  });
+});
