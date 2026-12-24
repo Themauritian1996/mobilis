@@ -133,6 +133,8 @@ interface Pending {
   journal?: number;
   /** Résumé partagé avec le clinicien pas encore reçu par le serveur : recalculé puis renvoyé (`progressPending`). */
   progress?: number;
+  /** Partage retiré : programmes dont le suivi (et la demande v2) doit être supprimé en ligne, code → repère. */
+  unshare?: Record<string, number>;
 }
 type UserField = 'profile' | 'journal';
 const PENDING = 'mobilis.pending.';
@@ -146,7 +148,8 @@ const readPending = (uid: string): Pending => ({
 function editPending(uid: string, fn: (p: Pending) => void): void {
   const p = readPending(uid);
   fn(p);
-  if (Object.keys(p.put).length || Object.keys(p.del).length || p.profile || p.journal || p.progress)
+  if (p.unshare && !Object.keys(p.unshare).length) Reflect.deleteProperty(p, 'unshare');
+  if (Object.keys(p.put).length || Object.keys(p.del).length || p.profile || p.journal || p.progress || p.unshare)
     LS.set(PENDING + uid, p);
   else LS.del(PENDING + uid);
 }
@@ -165,6 +168,51 @@ async function settle(op: Promise<unknown>, waitMs = ACK_WAIT_MS): Promise<void>
   ]);
   clearTimeout(tm);
 }
+// ---------- Partage avec le clinicien : ce qui est partagé, ce qui est retiré ----------
+/** Programmes avec lesquels ce compte a déjà partagé (appareil + `users/{uid}.sharedCodes`) : « Supprimer mes données » les vide tous. */
+const SHARED = 'mobilis.shared.';
+const sharedCodes = (uid: string): string[] => LS.get<string[]>(SHARED + uid, []);
+const rememberShared = (uid: string, codes: readonly unknown[]): boolean => {
+  const cur = sharedCodes(uid);
+  const next = [...new Set([...cur, ...codes.map(cleanCode).filter(Boolean)])];
+  if (next.length === cur.length) return false;
+  LS.set(SHARED + uid, next);
+  return true;
+};
+/** Augmente à chaque retrait : un envoi commencé avant n'a plus le droit d'aboutir. */
+let shareEpoch = 0;
+export const currentShareEpoch = (): number => shareEpoch;
+const shareSubs = new Set<() => void>();
+/** Abonnés au retrait du partage (dossiers v2 : retrait immédiat des documents transmis). */
+export function onShareWithdrawn(cb: () => void): () => void {
+  shareSubs.add(cb);
+  return () => void shareSubs.delete(cb);
+}
+function markUnshared(uid: string, code: string): void {
+  shareEpoch++;
+  editPending(uid, (p) => {
+    p.unshare = { ...p.unshare, [code]: stamp() };
+    Reflect.deleteProperty(p, 'progress');
+  });
+}
+const shares = (p: StoredProfile | null): boolean => p?.['shareProgress'] === true || !!p?.['reportShared'];
+/** Le profil passe de `prev` à `next` : partage coupé, programme changé ou retiré → la fiche de l'ancien code est à supprimer. */
+function withdrawIfNeeded(uid: string, prev: StoredProfile | null, next: StoredProfile | null): void {
+  const code = cleanCode(prev?.rxCode);
+  if (!code) return;
+  const moved = cleanCode(next?.rxCode) !== code;
+  const cut = prev?.['shareProgress'] === true && next?.['shareProgress'] !== true;
+  if (!moved && !cut && !(shares(prev) && !shares(next))) return;
+  markUnshared(uid, code);
+  for (const cb of shareSubs) {
+    try {
+      cb();
+    } catch (e) {
+      console.warn(e);
+    }
+  }
+}
+
 /** Envoie les écritures en attente du compte courant ; ce qui échoue reste en attente. */
 async function sendPending(): Promise<void> {
   const c = cache;
@@ -190,6 +238,14 @@ async function sendPending(): Promise<void> {
     if (s) ops.push(cloud.putSession(uid, { ...s, id }).then(done('put', id, at)));
     else done('put', id, at)();
   }
+  for (const [code, at] of Object.entries(p.unshare ?? {}))
+    ops.push(
+      cloud.removeShared(code, uid).then(() =>
+        editPending(uid, (q) => {
+          if (q.unshare?.[code] === at) Reflect.deleteProperty(q.unshare, code);
+        }),
+      ),
+    );
   for (const [id, at] of Object.entries(p.del)) ops.push(cloud.removeSession(uid, id).then(done('del', id, at)));
   await Promise.all(ops.map((op) => op.catch((e: unknown) => console.warn(e))));
 }
@@ -232,6 +288,12 @@ function mergeRemote(c: Cache, d: CloudDoc | null, remote: CloudDoc[], p: Pendin
   }
 }
 
+/** Codes déjà partagés connus en ligne (autre appareil), dont celui du profil. */
+const onlineCodes = (d: CloudDoc | null): unknown[] => [
+  ...(Array.isArray(d?.['sharedCodes']) ? (d['sharedCodes'] as unknown[]) : []),
+  (d?.['profile'] as StoredProfile | undefined)?.rxCode,
+];
+
 const TRACKED = 'mobilis.tracked.';
 /**
  * Première ouverture en 2.1 : les versions précédentes ne notaient pas les séances non envoyées. À chaque lecture elles
@@ -267,8 +329,11 @@ async function readData(): Promise<Cache> {
     try {
       const { user: d, sessions: remote } = await cloud.readUser(uid);
       if (k !== key()) return loadData(); // compte changé pendant la lecture : jamais les données de l'autre compte
+      rememberShared(uid, onlineCodes(d));
       keepUnsentBefore21(uid, c, remote);
+      const before = c.profile;
       mergeRemote(c, d, remote, readPending(uid));
+      withdrawIfNeeded(uid, before, c.profile); // retiré ou changé sur un autre appareil (peut-être resté en 2.0)
       LS.set(k, c);
     } catch (e) {
       if (k !== key()) return loadData();
@@ -288,9 +353,14 @@ async function readData(): Promise<Cache> {
  */
 const ready = (): Cache | null => (loading ? null : cache);
 
+function setProfile(c: Cache, next: StoredProfile | null): void {
+  const prev = c.profile;
+  c.profile = next;
+  if (isCloud()) withdrawIfNeeded((user as AppUser).uid, prev, next);
+}
 export async function saveProfile(profile: StoredProfile): Promise<void> {
   const c = ready() ?? (await loadData());
-  c.profile = profile;
+  setProfile(c, profile);
   LS.set(key(), c);
   await pushUser('profile');
 }
@@ -332,7 +402,7 @@ export async function importData(
   const merged = mergeBackup(c, bk, { replaceProfile });
   const before = c.sessions.length;
   if (replaceProfile || !c.profile) restoreSettings(bk.settings); // nouvel appareil : réglages de l'ancien
-  c.profile = merged.profile;
+  setProfile(c, merged.profile);
   c.sessions = merged.sessions;
   c.journal = merged.journal;
   LS.set(key(), c);
@@ -359,6 +429,7 @@ export function eraseLocal(): void {
   if (user) {
     LS.del(PENDING + user.uid);
     LS.del(TRACKED + user.uid);
+    LS.del(SHARED + user.uid);
   }
   try {
     sessionStorage.removeItem('mobilis.rxCheck');
@@ -373,8 +444,11 @@ export async function deleteCloudData(): Promise<number> {
     eraseLocal();
     return 0;
   }
-  const code = (cache?.profile as StoredProfile | null | undefined)?.rxCode;
-  const n = await cloud.deleteAccount((user as AppUser).uid, code);
+  const uid = (user as AppUser).uid;
+  shareEpoch++; // un envoi du suivi en cours ne doit pas recréer la fiche
+  const online = await cloud.readUserDoc(uid);
+  rememberShared(uid, [cache?.profile?.rxCode, ...onlineCodes(online), ...Object.keys(readPending(uid).unshare ?? {})]);
+  const n = await cloud.deleteAccount(uid, sharedCodes(uid));
   eraseLocal();
   return n;
 }
@@ -606,21 +680,46 @@ export async function pushProgress(
   const at = stamp();
   editPending(uid, (p) => void (p.progress = at));
   if (globalThis.navigator?.onLine === false) return false;
+  const epoch = shareEpoch;
   let sent = false;
+  const send = async (): Promise<void> => {
+    const current = (): boolean => epoch === shareEpoch && user?.uid === uid;
+    if (rememberShared(uid, [code]) || !savedCodes.has(uid + code)) {
+      await cloud.mergeUser(uid, { sharedCodes: sharedCodes(uid) }); // avant l'envoi : jamais de fiche oubliée
+      savedCodes.add(uid + code);
+    }
+    // Retrait précédent pas encore fait (partage redonné) : d'abord l'effacer, puis envoyer
+    const old = readPending(uid).unshare?.[code];
+    if (old) await cloud.removeShared(code, uid);
+    if (!current()) return;
+    if (old)
+      editPending(uid, (p) => {
+        if (p.unshare?.[code] === old) Reflect.deleteProperty(p.unshare, code);
+      });
+    await cloud.putProgress(code, uid, summary);
+    if (!current()) {
+      // Partage retiré (ou compte supprimé) pendant l'envoi : la fiche vient peut-être d'être recréée, on la retire
+      if (user?.uid === uid && sharingWith(code)) return;
+      await cloud.removeShared(code, uid).catch((e: unknown) => {
+        editPending(uid, (p) => void (p.unshare = { ...p.unshare, [code]: stamp() }));
+        throw e;
+      });
+      return;
+    }
+    sent = true;
+    editPending(uid, (p) => {
+      if (p.progress === at) Reflect.deleteProperty(p, 'progress');
+    });
+  };
   await settle(
-    cloud.putProgress(code, uid, summary).then(
-      () => {
-        sent = true;
-        editPending(uid, (p) => {
-          if (p.progress === at) Reflect.deleteProperty(p, 'progress');
-        });
-      },
-      (e: unknown) => console.warn('Partage du suivi impossible', e),
-    ),
+    send().catch((e: unknown) => console.warn('Partage du suivi impossible', e)),
     waitMs,
   );
   return sent;
 }
+const savedCodes = new Set<string>();
+const sharingWith = (code: string): boolean =>
+  cleanCode(cache?.profile?.rxCode) === cleanCode(code) && cache?.profile?.['shareProgress'] === true;
 /** Un résumé attend d'être renvoyé au clinicien. */
 export const progressPending = (): boolean => isCloud() && !!readPending((user as AppUser).uid).progress;
 /** Le patient ne partage plus : plus rien à renvoyer. */

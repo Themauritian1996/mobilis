@@ -35,8 +35,17 @@ vi.mock('./firebase/index.ts', () => ({
         await net.gate;
         return r;
       },
+      readUserDoc: async (uid: string) => {
+        if (net.mode === 'hang') return new Promise(() => undefined);
+        if (net.mode === 'fail') throw new Error('unavailable');
+        return structuredClone(net.users.get(uid) ?? null);
+      },
+      removeShared: () => write(() => undefined),
       mergeUser: (uid: string, p: Doc) =>
-        write(() => void net.users.set(uid, structuredClone({ ...net.users.get(uid), ...p, updated: Date.now() }))),
+        write(() => {
+          const now = Date.now();
+          net.users.set(uid, structuredClone({ ...net.users.get(uid), ...p, updated: now, stampedAt: now }));
+        }),
       putSession: (uid: string, s: Doc & { id: string }) => write(() => void of(uid).set(s.id, structuredClone(s))),
       removeSession: (uid: string, id: string) => write(() => void of(uid).delete(id)),
     };
