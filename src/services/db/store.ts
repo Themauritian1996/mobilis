@@ -232,6 +232,21 @@ function mergeRemote(c: Cache, d: CloudDoc | null, remote: CloudDoc[], p: Pendin
   }
 }
 
+const TRACKED = 'mobilis.tracked.';
+/**
+ * Première ouverture en 2.1 : les versions précédentes ne notaient pas les séances non envoyées. À chaque lecture elles
+ * remplaçaient la copie locale par celle en ligne : une séance présente seulement ici vient donc d'être faite hors ligne.
+ * Elle est gardée et envoyée. Une seule fois par compte et par appareil.
+ */
+function keepUnsentBefore21(uid: string, c: Cache, remote: CloudDoc[]): void {
+  if (LS.get<boolean>(TRACKED + uid, false)) return;
+  const online = new Set(remote.map((s) => String(s['id'])));
+  editPending(uid, (p) => {
+    for (const s of c.sessions) if (!online.has(String(s.id)) && !p.del[String(s.id)]) p.put[String(s.id)] ??= stamp();
+  });
+  LS.set(TRACKED + uid, true);
+}
+
 export function loadData(): Promise<Cache> {
   if (loading) return loading;
   if (cache) return Promise.resolve(cache);
@@ -252,6 +267,7 @@ async function readData(): Promise<Cache> {
     try {
       const { user: d, sessions: remote } = await cloud.readUser(uid);
       if (k !== key()) return loadData(); // compte changé pendant la lecture : jamais les données de l'autre compte
+      keepUnsentBefore21(uid, c, remote);
       mergeRemote(c, d, remote, readPending(uid));
       LS.set(k, c);
     } catch (e) {
@@ -340,7 +356,10 @@ export function eraseLocal(): void {
   LS.del(key());
   cache = emptyCache();
   for (const k of LOCAL_KEYS) LS.del(k);
-  if (user) LS.del(PENDING + user.uid);
+  if (user) {
+    LS.del(PENDING + user.uid);
+    LS.del(TRACKED + user.uid);
+  }
   try {
     sessionStorage.removeItem('mobilis.rxCheck');
   } catch {

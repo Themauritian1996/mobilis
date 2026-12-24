@@ -123,6 +123,18 @@ describe('store : hors ligne puis en ligne', () => {
     expect([...net.sessions.get('u1')!.keys()]).toEqual(['s2']);
   });
 
+  it('séance faite hors ligne avec la 2.0 (sans repère d’envoi) : gardée et envoyée à la première ouverture', async () => {
+    net.sessions.set('u1', new Map([['a', ses('a', 1) as unknown as Doc]]));
+    mem.set(
+      'mobilis.data.u1',
+      JSON.stringify({ profile: { name: 'x' }, sessions: [ses('a', 1), ses('b', 2)], journal: [] }),
+    );
+    const d = await start('u1');
+    expect(d.sessions.map((s) => s.id)).toEqual(['a', 'b']);
+    await settled();
+    expect(net.sessions.get('u1')?.has('b')).toBe(true);
+  });
+
   it('profil modifié plus tard sur un autre appareil : il prime, les mesures des deux sont gardées', async () => {
     await start('u1');
     await S.saveProfile({ role: 'patient', phase: 1, romLog: [] });
