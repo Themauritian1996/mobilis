@@ -3,6 +3,7 @@
  * charge ni le DOM ni le système de fichiers ; voir src/ui/features/research/ pour le chargeur).
  * Polices standard WinAnsi : texte converti par `latin()` (caractères non latins remplacés par « ? »).
  */
+import { localDay } from './schedule.ts';
 import type { Study } from '../../core/types/clinical.ts';
 import { latin, type JsPdfConstructor, type PdfDocument } from '../outcomes/report-pdf.ts';
 import type { CellSummary } from './aggregate.ts';
@@ -49,7 +50,7 @@ export function buildPdfModel(
     }));
   return {
     title: study.name,
-    subtitle: `${en ? 'Patients' : 'Patients'} : ${study.patientIds.length} · ${en ? 'Exported' : 'Exporté le'} ${opts.exportedAt.slice(0, 10)}${study.anonymizeExports ? (en ? ' · anonymized' : ' · anonymisé') : ''}`,
+    subtitle: `${en ? 'Patients' : 'Patients'} : ${study.patientIds.length} · ${en ? 'Exported' : 'Exporté le'} ${localDay(opts.exportedAt)}${study.anonymizeExports ? (en ? ' · anonymized' : ' · anonymisé') : ''}`,
     disclaimer: EXPORT_DISCLAIMER,
     header: en
       ? ['Timepoint', 'n', 'Mean ± SD', 'Change vs T0 ± SD', 'Threshold — n beyond']

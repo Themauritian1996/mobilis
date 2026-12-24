@@ -7,6 +7,8 @@ import { buildJsonExport, csvCell, exportFileName, toCsvLong } from './export.ts
 import { buildPdfModel, renderPdfModel } from './pdf.ts';
 import { metricAssessment, patient, studyFromTemplate, T } from './testing/fixtures.ts';
 
+process.env['TZ'] = 'America/Toronto';
+
 const study = studyFromTemplate('s1', 'msk_injection', ['p1', 'p2']);
 const patients = [patient('p1', 'R-001', 'Jeanne, "la" Tremblay'), patient('p2', 'R-002', 'Paul Roy')];
 const A = (id: string, pid: string, tp: string, v: number, date: string) =>
@@ -63,6 +65,17 @@ describe('CSV long', () => {
     expect(lines[2]).toBe('R-001,w2,T+2 sem,14,,pain,Douleur (EVA/ENS 0–10),5,/10,0.9,false,2026-01-15,14');
     expect(csv).not.toContain('Jeanne');
     expect(csv).not.toContain('p1,');
+  });
+  it('mesures du soir : date et jour relatif locaux (21 h à Montréal = lendemain en UTC)', () => {
+    const evening = buildStudyData(
+      study,
+      patients,
+      [A('e1', 'p1', 't0', 8, '2026-01-01T15:00:00.000Z'), A('e2', 'p1', 'w2', 5, '2026-01-16T02:00:00.000Z')],
+      [],
+    );
+    const lines = toCsvLong(evening.observations, { anonymize: true, bom: false }).trim().split('\r\n');
+    expect(lines[2]).toMatch(/,2026-01-15,14$/);
+    expect(exportFileName('E', 'csv', '2026-01-16T02:00:00.000Z')).toBe('mobilis-e-2026-01-15.csv');
   });
   it('nominatif : nom et identifiant du dossier, nom échappé ; BOM par défaut', () => {
     const csv = toCsvLong(data.observations, { anonymize: false });
