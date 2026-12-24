@@ -5,12 +5,10 @@
  * Patient : exercices et aides techniques validés d'un plan actif seulement (toxine, chirurgie, orthèse et ajustements
  * de prothèse ne sont jamais montrés).
  */
-import { getLang } from '../../../../www/js/i18n.js';
+import { locale, tr } from '../../../../www/js/i18n.js';
 import type { Assessment, Patient } from '../../../core/types/clinical.ts';
 import type { IsoDate } from '../../../core/types/common.ts';
 import {
-  BANNER,
-  SUGGESTION_NOTICE,
   defaultCatalogues,
   defaultExerciseCatalogue,
   planSourceOf,
@@ -65,12 +63,12 @@ import {
   selfPatientId,
 } from './data.ts';
 import { listPrograms, openRxEditor, pathologiesOf, prefillOf, type ProgramRef } from './rx-bridge.ts';
+import { tx, txError } from './content.ts';
 import { STRINGS } from './strings.ts';
 
 const t = makeT(STRINGS);
 const CAT = defaultCatalogues();
 const EX = defaultExerciseCatalogue();
-const lang = (): 'fr' | 'en' => (getLang() === 'fr' ? 'fr' : 'en');
 
 /** Métriques proposées pour un objectif ajouté à la main (identifiant, libellé, unité, côté ?). */
 const METRICS: readonly { id: string; label: string; unit: string; sided: boolean }[] = [
@@ -106,7 +104,9 @@ interface State {
 
 const dateFr = (iso: string): string => {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(lang() === 'fr' ? 'fr-CA' : 'en-CA');
+  return Number.isNaN(d.getTime())
+    ? iso
+    : d.toLocaleDateString(locale(), { year: 'numeric', month: 'short', day: 'numeric' });
 };
 /** Libellé lisible d'une métrique d'objectif (jamais l'identifiant interne). */
 export const gm = (id: string): string => {
@@ -127,10 +127,12 @@ export function cleanPlanText(text: string): string {
 const sideName = (s: Side | undefined): string => (s ? t(s === 'L' ? 'side_L' : 'side_R') : '');
 const exName = (id: string | undefined, fallback: string): string => {
   const e = id ? EX[id] : undefined;
-  return e ? e.name[lang()] : fallback;
+  return e ? tr(e.name) : tx(fallback);
 };
 const chip = (text: string, cls = ''): string => `<span class="tx-chip ${cls}">${esc(text)}</span>`;
-const num = (n: number): string => String(Math.round(n * 100) / 100).replace('.', lang() === 'fr' ? ',' : '.');
+const num = (n: number): string => n.toLocaleString(locale(), { maximumFractionDigits: 2, useGrouping: false });
+/** Unité affichée : seule « pas/min » dépend de la langue ; la valeur enregistrée ne change pas. */
+const unitText = (u: string): string => (u === 'pas/min' ? t('unit_steps') : u);
 
 function refsHtml(refs: readonly string[]): string {
   if (!refs.length) return '';
@@ -163,7 +165,7 @@ function recompute(S: State): void {
 
 function actionLabel(a: TreatmentAction): string {
   if (a.kind === 'exercise' && a.exerciseId) return exName(a.exerciseId, a.label);
-  return a.label;
+  return tx(a.label);
 }
 
 function metaChips(a: TreatmentAction): string {
@@ -171,14 +173,14 @@ function metaChips(a: TreatmentAction): string {
   return [
     chip(t(`kind_${a.kind}`), `k-${a.kind}`),
     a.side ? chip(`${t('side')} ${sideName(a.side)}`) : '',
-    finding ? chip(`${t('defect')} : ${finding}`) : '',
-    a.determinantId ? chip(`${t('determinant')} : ${CAT.determinantNames[a.determinantId]}`) : '',
+    finding ? chip(`${t('defect')} : ${tx(finding)}`) : '',
+    a.determinantId ? chip(`${t('determinant')} : ${tx(CAT.determinantNames[a.determinantId])}`) : '',
     a.audience === 'clinician' ? chip(t('clinicianOnly'), 'warn') : '',
     a.libraryGap ? chip(t('libraryGap'), 'warn') : '',
     a.clinicianEdited && a.origin === 'suggested' ? chip(t('edited')) : '',
     a.origin === 'manual' ? chip(t('manual')) : '',
     a.unvalidatedThreshold ? chip(t('unvalidatedThreshold'), 'soft') : '',
-    a.condition ? chip(`${t('condition')} : ${a.condition}`, 'soft') : '',
+    a.condition ? chip(`${t('condition')} : ${tx(a.condition)}`, 'soft') : '',
   ].join('');
 }
 
@@ -186,7 +188,7 @@ function suggestionRow(a: TreatmentAction, checked: boolean): string {
   return `<li class="tx-sug"><label class="tx-check"><input type="checkbox" data-sa="${esc(a.id)}" ${checked ? 'checked' : ''}>
     <span class="tx-sug-body"><b>${esc(actionLabel(a))}</b>
     <span class="tx-chips">${metaChips(a)}${a.priority ? chip(t(`prio_${a.priority}`), `p-${a.priority}`) : ''}</span>
-    ${a.rationale ? `<small class="muted">${esc(cleanPlanText(a.rationale))}</small>` : ''}
+    ${a.rationale ? `<small class="muted">${esc(cleanPlanText(tx(a.rationale)))}</small>` : ''}
     ${refsHtml(a.refs)}</span></label></li>`;
 }
 
@@ -194,14 +196,14 @@ function goalRow(g: TreatmentGoal, checked: boolean | null): string {
   const check =
     checked === null
       ? ''
-      : `<input type="checkbox" data-sg="${esc(g.id)}" ${checked ? 'checked' : ''} aria-label="${esc(g.label)}">`;
+      : `<input type="checkbox" data-sg="${esc(g.id)}" ${checked ? 'checked' : ''} aria-label="${esc(tx(g.label))}">`;
   const finding = g.fromFindingId ? CAT.findings[g.fromFindingId]?.name_fr : undefined;
-  return `<li class="tx-sug"><label class="tx-check">${check}<span class="tx-sug-body"><b>${esc(g.label)}</b>
-    <span class="tx-chips">${chip(`${gm(g.metricId)} ${g.comparator} ${num(g.target)} ${g.unit}`, 'mono')}
-    ${finding ? chip(`${t('defect')} : ${finding}`) : ''}
-    ${g.determinantId ? chip(`${t('determinant')} : ${CAT.determinantNames[g.determinantId]}`) : ''}
+  return `<li class="tx-sug"><label class="tx-check">${check}<span class="tx-sug-body"><b>${esc(tx(g.label))}</b>
+    <span class="tx-chips">${chip(`${gm(g.metricId)} ${g.comparator} ${num(g.target)} ${unitText(g.unit)}`, 'mono')}
+    ${finding ? chip(`${t('defect')} : ${tx(finding)}`) : ''}
+    ${g.determinantId ? chip(`${t('determinant')} : ${tx(CAT.determinantNames[g.determinantId])}`) : ''}
     ${g.thresholdType === 'proposed_heuristic' || g.thresholdType === 'to_verify' ? chip(t('unvalidatedThreshold'), 'soft') : ''}</span>
-    ${g.note ? `<small class="muted">${esc(cleanPlanText(g.note))}</small>` : ''}${refsHtml(g.refs)}</span></label></li>`;
+    ${g.note ? `<small class="muted">${esc(cleanPlanText(tx(g.note)))}</small>` : ''}${refsHtml(g.refs)}</span></label></li>`;
 }
 
 function suggestionsCard(S: State, plan: TreatmentPlan): string {
@@ -211,10 +213,10 @@ function suggestionsCard(S: State, plan: TreatmentPlan): string {
   if (!sources)
     return `<section class="card tx-card"><h2>${t('suggestions')}</h2><p class="muted">${t('noAssessment')} <a href="#/marche/${esc(S.patientId)}">${t('newCapture')}</a></p></section>`;
   const unmapped = p.unmapped.length
-    ? `<p class="small muted">${t('unmapped')} : ${p.unmapped.map((id) => esc(CAT.findings[id]?.name_fr ?? id)).join(', ')}</p>`
+    ? `<p class="small muted">${t('unmapped')} : ${p.unmapped.map((id) => esc(tx(CAT.findings[id]?.name_fr ?? id))).join(', ')}</p>`
     : '';
   return `<section class="card tx-card" aria-labelledby="tx-sug-h"><h2 id="tx-sug-h">${t('suggestions')}</h2>
-    <p class="tx-notice" role="note">${icon('shield', 16)} ${esc(SUGGESTION_NOTICE)}</p>
+    <p class="tx-notice" role="note">${icon('shield', 16)} ${esc(t('suggestionNotice'))}</p>
     ${
       p.actions.length
         ? `<ul class="tx-list">${p.actions.map((a) => suggestionRow(a, S.checkedA.has(a.id))).join('')}</ul>
@@ -236,12 +238,12 @@ function actionRow(a: TreatmentAction, editable: boolean, patientId: string): st
   return `<li class="tx-act" data-aid="${esc(a.id)}"><div class="tx-act-head"><b>${esc(actionLabel(a))}</b>
     ${editable ? `<button class="icon-btn" data-act="rm" aria-label="${t('remove')}">${icon('close', 18)}</button>` : ''}</div>
     <div class="tx-chips">${metaChips(a)}</div>
-    ${a.rationale ? `<small class="muted">${esc(cleanPlanText(a.rationale))}</small>` : ''}${refsHtml(a.refs)}
+    ${a.rationale ? `<small class="muted">${esc(cleanPlanText(tx(a.rationale)))}</small>` : ''}${refsHtml(a.refs)}
     ${
       editable
-        ? `<div class="tx-fields"><label><span>${t('detail')}</span><input class="input" data-f="detail" value="${esc(a.detail ?? '')}" placeholder="${t('detailPh')}"></label>
+        ? `<div class="tx-fields"><label><span>${t('detail')}</span><input class="input" data-f="detail" value="${esc(tx(a.detail ?? ''))}" placeholder="${t('detailPh')}"></label>
       <label><span>${t('weeks')}</span><input class="input" type="number" inputmode="numeric" min="1" max="104" data-f="weeks" value="${a.durationWeeks ?? ''}"></label></div>`
-        : `${a.detail ? `<p class="small">${esc(a.detail)}</p>` : ''}${a.durationWeeks ? `<p class="small">${a.durationWeeks} ${t('weeksShort')}</p>` : ''}`
+        : `${a.detail ? `<p class="small">${esc(tx(a.detail))}</p>` : ''}${a.durationWeeks ? `<p class="small">${a.durationWeeks} ${t('weeksShort')}</p>` : ''}`
     }
     ${lib ? `<a class="link small" href="#/ex/${esc(a.exerciseId ?? '')}">${t('seeExercise')}</a>` : ''}
     ${a.deviceKind ? `<a class="link small" href="#/aides/${esc(patientId)}">${t('openCalculator')}</a>` : ''}</li>`;
@@ -262,15 +264,15 @@ function actionsCard(S: State, plan: TreatmentPlan): string {
   const editable = isEditable(plan);
   const groups = KINDS.map((k) => ({ k, list: plan.actions.filter((a) => a.kind === k) })).filter((g) => g.list.length);
   const exOptions = Object.entries(EX)
-    .sort((a, b) => a[1].name[lang()].localeCompare(b[1].name[lang()], lang()))
-    .map(([id, e]) => `<option value="${esc(id)}">${esc(e.name[lang()])}</option>`)
+    .sort((a, b) => tr(a[1].name).localeCompare(tr(b[1].name), locale()))
+    .map(([id, e]) => `<option value="${esc(id)}">${esc(tr(e.name))}</option>`)
     .join('');
   const add = editable
     ? `<details class="tx-add"><summary>${icon('plus', 16)} ${t('addAction')}</summary>
       <div class="tx-fields">
         <label><span>${t('kind')}</span><select class="input" id="tx-new-kind">${KINDS.map((k) => `<option value="${k}">${t(`kind_${k}`)}</option>`).join('')}</select></label>
         <label id="tx-new-ex-wrap"><span>${t('exerciseLib')}</span><select class="input" id="tx-new-ex">${exOptions}</select></label>
-        <label id="tx-new-dev-wrap" hidden><span>${t('device')}</span><select class="input" id="tx-new-dev">${DEVICE_KINDS.map((d) => `<option value="${d}">${esc(DEVICE_LABEL[d][lang()])}</option>`).join('')}</select></label>
+        <label id="tx-new-dev-wrap" hidden><span>${t('device')}</span><select class="input" id="tx-new-dev">${DEVICE_KINDS.map((d) => `<option value="${d}">${esc(tx(DEVICE_LABEL[d].fr))}</option>`).join('')}</select></label>
         <label id="tx-new-label-wrap" hidden><span>${t('label')}</span><input class="input" id="tx-new-label"></label>
         <label><span>${t('side')}</span><select class="input" id="tx-new-side"><option value="">${t('sideNone')}</option><option value="L">${t('side_L')}</option><option value="R">${t('side_R')}</option></select></label>
         <label><span>${t('detail')}</span><input class="input" id="tx-new-detail" placeholder="${t('detailPh')}"></label>
@@ -303,7 +305,7 @@ function goalsCard(plan: TreatmentPlan): string {
     .join('');
   const add = editable
     ? `<details class="tx-add"><summary>${icon('plus', 16)} ${t('addGoal')}</summary><div class="tx-fields">
-      <label><span>${t('metric')}</span><select class="input" id="tx-g-metric">${METRICS.map((m) => `<option value="${m.id}">${esc(gm(m.id))} (${m.unit})</option>`).join('')}</select></label>
+      <label><span>${t('metric')}</span><select class="input" id="tx-g-metric">${METRICS.map((m) => `<option value="${m.id}">${esc(gm(m.id))} (${unitText(m.unit)})</option>`).join('')}</select></label>
       <label><span>${t('side')}</span><select class="input" id="tx-g-side"><option value="">${t('sideNone')}</option><option value="L">${t('side_L')}</option><option value="R">${t('side_R')}</option></select></label>
       <label><span>${t('comparator')}</span><select class="input" id="tx-g-cmp"><option value=">=">≥</option><option value="<=">≤</option><option value="=">=</option></select></label>
       <label><span>${t('target')}</span><input class="input" id="tx-g-target" type="number" step="any" inputmode="decimal"></label>
@@ -331,7 +333,7 @@ function trackingCard(S: State, plan: TreatmentPlan): string {
   const rows = goals
     .map((g, i) => {
       const p = tracked[i]!;
-      const unit = g.unit;
+      const unit = unitText(g.unit);
       const series = p.points
         .map(
           (x) =>
@@ -340,7 +342,7 @@ function trackingCard(S: State, plan: TreatmentPlan): string {
         .join('');
       const margin =
         p.error !== null
-          ? `<small class="muted">${t('errorMargin')} ± ${num(p.error)} ${esc(unit)}${p.errorSource ? ` (${esc(cleanPlanText(p.errorSource))})` : ''}</small>`
+          ? `<small class="muted">${t('errorMargin')} ± ${num(p.error)} ${esc(unit)}${p.errorSource ? ` (${esc(cleanPlanText(txError(p.errorSource)))})` : ''}</small>`
           : '';
       const summary =
         p.latest === null
@@ -350,7 +352,7 @@ function trackingCard(S: State, plan: TreatmentPlan): string {
                 ? ` · ${t('change')} <b class="tnum">${p.improvement >= 0 ? '+' : ''}${num(p.improvement)} ${esc(unit)}</b>`
                 : ''
             }</p>`;
-      return `<li class="tx-track"><div class="tx-act-head"><b>${esc(g.label)}</b>${statusChip(p)}</div>
+      return `<li class="tx-track"><div class="tx-act-head"><b>${esc(tx(g.label))}</b>${statusChip(p)}</div>
         ${p.withinError && p.status !== 'no_data' ? `<p class="tx-notice small">${t('withinError')}</p>` : ''}${summary}${margin}
         ${series ? `<ol class="tx-series">${series}</ol>` : `<p class="small muted">${t('noMeasure')}</p>`}</li>`;
     })
@@ -365,12 +367,12 @@ function rxCard(S: State, plan: TreatmentPlan): string {
   const progOpts = S.programs
     .map(
       (p) =>
-        `<option value="${esc(p.ref)}" ${plan.rxCode === p.ref ? 'selected' : ''}>${esc(p.label)} (${esc(p.ref)})</option>`,
+        `<option value="${esc(p.ref)}" ${plan.rxCode === p.ref ? 'selected' : ''}>${esc(tx(p.label))} (${esc(p.ref)})</option>`,
     )
     .join('');
   return `<section class="card tx-card" aria-labelledby="tx-rx-h"><h2 id="tx-rx-h">${t('rxTitle')}</h2>
     <p class="small">${pre.ids.length ? t('rxCount', { n: pre.ids.length }) : t('rxNone')}</p>
-    ${pre.skippedGaps.length ? `<p class="small muted">${t('rxGaps')} : ${pre.skippedGaps.map(esc).join(' ; ')}</p>` : ''}
+    ${pre.skippedGaps.length ? `<p class="small muted">${t('rxGaps')} : ${pre.skippedGaps.map((g) => esc(tx(g))).join(' ; ')}</p>` : ''}
     <label class="field"><span>${t('rxExisting')}</span><select class="input" id="tx-rx-ref"><option value="">${t('rxNew')}</option>${progOpts}</select></label>
     ${
       paths.length
@@ -419,7 +421,7 @@ function headerCard(S: State, plan: TreatmentPlan | undefined): string {
 
 function shell(inner: string, title: string, back: string): string {
   return `<section class="screen tx"><div class="topbar"><button class="icon-btn" data-go="${esc(back)}" aria-label="${t('back')}">${icon('back', 20)}</button><h1>${esc(title)}</h1></div>
-    <div class="tx-banner" role="note">${icon('shield', 18)} <span>${esc(BANNER)}</span></div>${inner}</section>`;
+    <div class="tx-banner" role="note">${icon('shield', 18)} <span>${esc(t('banner'))}</span></div>${inner}</section>`;
 }
 
 function clinicianHtml(S: State): string {
@@ -447,10 +449,10 @@ function patientHtml(plan: TreatmentPlan | undefined, patientId: string, preview
       const title = isEx
         ? exName(a.exerciseId, a.label)
         : a.deviceKind
-          ? DEVICE_LABEL[a.deviceKind as DeviceKind][lang()]
-          : a.label;
+          ? tx(DEVICE_LABEL[a.deviceKind as DeviceKind].fr)
+          : tx(a.label);
       return `<li class="tx-act"><div class="tx-act-head"><b>${esc(title)}</b>${chip(t(isEx ? 'kind_exercise' : 'kind_assistive_device'), `k-${a.kind}`)}</div>
-        ${a.side ? `<p class="small">${t('side')} ${sideName(a.side)}</p>` : ''}${a.detail ? `<p class="small">${esc(a.detail)}</p>` : ''}
+        ${a.side ? `<p class="small">${t('side')} ${sideName(a.side)}</p>` : ''}${a.detail ? `<p class="small">${esc(tx(a.detail))}</p>` : ''}
         ${isEx && a.exerciseId ? `<a class="btn sm ghost" href="#/ex/${esc(a.exerciseId)}">${t('seeExercise')}</a>` : ''}
         ${!isEx ? `<a class="btn sm ghost" href="#/aides/${esc(patientId)}">${t('checkDevice')}</a>` : ''}</li>`;
     })

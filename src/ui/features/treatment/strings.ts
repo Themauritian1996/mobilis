@@ -941,4 +941,22 @@ export const STRINGS: FeatureStrings = {
     'تم قياس الكوع: {deg} درجة.',
     '肘关节测得 {deg} 度。',
   ),
+  // Bandeau et avis (audit 2.1 #7)
+  banner: s(
+    'Outil d’évaluation clinique — non homologué Santé Canada',
+    'Clinical assessment tool — not licensed by Health Canada',
+    'Herramienta de evaluación clínica — no homologada por Health Canada',
+    'Ferramenta de avaliação clínica — não homologada pela Health Canada',
+    'أداة تقييم سريرية — غير معتمدة من Health Canada',
+    '临床评估工具——未获 Health Canada 批准',
+  ),
+  suggestionNotice: s(
+    'Suggestion fondée sur la littérature, à valider par le clinicien.',
+    'Literature-based suggestion, to be validated by the clinician.',
+    'Sugerencia basada en la literatura, por validar por el clínico.',
+    'Sugestão baseada na literatura, a validar pelo clínico.',
+    'اقتراح مستند إلى الأدبيات العلمية، يجب أن يتحقق منه الطبيب المعالج.',
+    '基于文献的建议，须由临床医生确认。',
+  ),
+  unit_steps: s('pas/min', 'steps/min', 'pasos/min', 'passos/min', 'خطوة/دقيقة', '步/分'),
 };
