@@ -183,3 +183,22 @@ describe('extras du programme et du résumé', () => {
     expect(summaryPart(p)).toEqual({ report: { ts: 5, every: 2, fields: null, n: 2 } });
   });
 });
+
+describe('séances enregistrées avant l’inscription', () => {
+  const now = new Date(2025, 5, 15, 18).getTime();
+  const yesterday = new Date(2025, 5, 14, 12).getTime();
+  const prof = { joinedAt: new Date(2025, 5, 15, 9).getTime(), startDate: new Date(2025, 4, 25, 9).getTime() };
+  const sess = [{ id: 1, date: yesterday, items: [{ id: 'er_band', pain: 2, sets: [] }] }];
+
+  it('incluses dans la période, avec les mêmes chiffres que le rapport texte', () => {
+    const d = buildReportData(prof, sess, [], { now });
+    expect(d.period.from).toBe(yesterday);
+    expect(d.sessionsCount).toBe(1);
+    expect(d.pain.avg).toBe(2);
+  });
+
+  it('pas celles d’un programme précédent', () => {
+    const old = { id: 2, date: new Date(2025, 3, 1, 12).getTime(), items: [] };
+    expect(reportPeriod(prof, [old, ...sess], now).from).toBe(yesterday);
+  });
+});
