@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { doseOf } from '../../domains/rehab/program.ts';
+import { doseOf, exerciseIds, weeklyReview } from '../../domains/rehab/program.ts';
+import type { Profile, Session } from '../../domains/rehab/types.ts';
 import type * as Onboarding from './onboarding.ts';
 
 // Les modules legacy lisent `window` / `localStorage` à l'import : navigateur minimal simulé avant le chargement.
@@ -146,6 +147,20 @@ describe('onboarding (vue)', () => {
       expect(n['phase']).toBe(1);
       expect(n['levels']).toMatchObject({ [A]: 4, [C]: 3 });
       expect(n['rxDose']).toEqual({});
+    });
+
+    it('liste ou phase du clinicien : la revue hebdomadaire ne les annule pas à l’accueil, puis reprend après 7 jours', () => {
+      const DAY = 86400000;
+      const now = Date.now();
+      const week = (t: number): Session[] =>
+        [1, 3].map((d) => ({ id: 's' + d, date: t - d * DAY, items: [{ id: A, pain: 0, sets: [] }] }));
+      for (const base of [{}, { rxBase: undefined }]) {
+        const p = patient({ startDate: now - 60 * DAY, phaseAt: 0, ...base });
+        const n = update({ ids: [A, C], levels: { [A]: 2, [C]: 2 }, dose: {} }, p) as Profile;
+        expect(weeklyReview(n, week(now), now).phase).toBe(1);
+        expect(exerciseIds(n)).toEqual([A, C]);
+        expect(weeklyReview(n, week(now + 7 * DAY), now + 7 * DAY).phase).toBe(2);
+      }
     });
 
     it('niveau maximal abaissé : respecté tout de suite', () => {
