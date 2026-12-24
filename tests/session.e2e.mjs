@@ -15,7 +15,8 @@
 //     (plus de boucles orphelines des schémas animés) ;
 //  6. « Annuler » pendant le compte à rebours ramène à l'écran de préparation ;
 //  7. mouvement refusé (squat exécuté en 0,65 s, pose simulée à partir du schéma de l'exercice) : compteur à 0,
-//     consigne précise affichée, AUCUN message positif (cue « good » / « great »), « non valides » dans le bilan de série.
+//     consigne précise affichée, AUCUN message positif (cue « good » / « great »), « non valides » dans le bilan de série ;
+//  8. ressenti après l'exercice : aucune valeur présélectionnée, enregistrement seulement après un choix explicite.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -303,6 +304,35 @@ try {
     await page.waitForSelector('.sheet [data-t="invalid-note"]', { timeout: 5000 }).catch(() => {});
     const note = await page.evaluate(() => document.querySelector('.sheet [data-t="invalid-note"]')?.textContent?.replace(/\s+/g, ' ').trim() || '');
     ok(/^[1-9]\d* non valides/.test(note), 'bilan de série : nombre de mouvements non valides affiché', note);
+    ok(errors.length === 0, 'aucune erreur dans la page', errors.slice(0, 2).join(' | '));
+    await ctx.close();
+  }
+
+  console.log('Ressenti : rien de présélectionné, « Enregistrer » exige la douleur ET la difficulté (0 est une réponse)');
+  {
+    const { ctx, page, errors } = await open('squat', { place: false });
+    await page.click('.train [data-t="guided"]');
+    await page.click('.train [data-t="go"]');
+    await page.waitForFunction(() => +document.querySelector('#cnt').textContent >= 1, null, { timeout: 20000 });
+    await page.click('.train [data-t="end"]');
+    await page.click('[data-s="finish"]', { timeout: 8000 });
+    await page.waitForSelector('[data-s="save"]');
+    const sheet = () => page.evaluate(() => {
+      const b = document.querySelector('[data-s="save"]');
+      const d = b.getAttribute('aria-describedby');
+      return { off: b.disabled, why: (d && document.getElementById(d)?.textContent) || '', on: document.querySelectorAll('.sheet-bg [aria-pressed="true"]').length };
+    });
+    const a = await sheet();
+    ok(a.off && a.on === 0 && a.why.length > 0, 'ouverture : aucun choix, bouton désactivé, raison reliée au bouton', a.why);
+    await page.click('[data-pn="0"]');
+    ok((await sheet()).off, 'douleur seule : pas encore enregistrable');
+    ok(await page.evaluate(() => document.activeElement?.dataset?.pn === '0'), 'le focus reste sur le choix fait');
+    await page.click('[data-df="4"]');
+    ok(!(await sheet()).off, 'douleur 0 + difficulté : enregistrable');
+    await page.click('[data-s="save"]');
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('mobilis.data.local')).sessions.length === 1, null, { timeout: 5000 });
+    const it = await page.evaluate(() => JSON.parse(localStorage.getItem('mobilis.data.local')).sessions[0].items[0]);
+    ok(it.pain === 0 && it.difficulty === 4, 'valeurs enregistrées = valeurs choisies', JSON.stringify([it.pain, it.difficulty]));
     ok(errors.length === 0, 'aucune erreur dans la page', errors.slice(0, 2).join(' | '));
     await ctx.close();
   }

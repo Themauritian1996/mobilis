@@ -259,6 +259,19 @@ export interface LevelAdjustment {
   change: number;
   reason?: string | undefined;
 }
+/** Ressenti en cours de saisie : `null` = pas encore choisi (0 est une vraie réponse). */
+export interface FeedbackDraft {
+  pain: number | null;
+  difficulty: number | null;
+  checkin: string | undefined;
+}
+/** Enregistrable seulement quand le patient a répondu à chaque question : aucune valeur n'est supposée à sa place. */
+export const feedbackReady = <F extends FeedbackDraft>(
+  f: F,
+  needCheckin: boolean,
+): f is F & { pain: number; difficulty: number } =>
+  f.pain !== null && f.difficulty !== null && (!needCheckin || !!f.checkin);
+
 export interface FeedbackInput {
   id: string;
   level: number;
