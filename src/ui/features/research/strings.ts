@@ -989,6 +989,29 @@ export const STRINGS: FeatureStrings = {
     ar: 'ثقة منخفضة',
     zh: '置信度低',
   },
+  // Constructeur : groupes de métriques et sommet de l'angle
+  rs_group_ankle: { fr: 'Cheville', en: 'Ankle', es: 'Tobillo', pt: 'Tornozelo', ar: 'الكاحل', zh: '踝' },
+  rs_group_knee: { fr: 'Genou', en: 'Knee', es: 'Rodilla', pt: 'Joelho', ar: 'الركبة', zh: '膝' },
+  rs_group_hip: { fr: 'Hanche', en: 'Hip', es: 'Cadera', pt: 'Quadril', ar: 'الورك', zh: '髋' },
+  rs_group_trunk: { fr: 'Tronc', en: 'Trunk', es: 'Tronco', pt: 'Tronco', ar: 'الجذع', zh: '躯干' },
+  rs_group_spatiotemporal: {
+    fr: 'Spatio-temporel',
+    en: 'Spatiotemporal',
+    es: 'Espaciotemporal',
+    pt: 'Espaçotemporal',
+    ar: 'المكانية الزمانية',
+    zh: '时空参数',
+  },
+  rs_group_symmetry: { fr: 'Symétrie', en: 'Symmetry', es: 'Simetría', pt: 'Simetria', ar: 'التناظر', zh: '对称性' },
+  rs_group_frontal: {
+    fr: 'Plan frontal',
+    en: 'Frontal plane',
+    es: 'Plano frontal',
+    pt: 'Plano frontal',
+    ar: 'المستوى الأمامي',
+    zh: '额状面',
+  },
+  rs_vertex: { fr: 'sommet', en: 'vertex', es: 'vértice', pt: 'vértice', ar: 'رأس الزاوية', zh: '顶点' },
 };
 
 interface Labels {

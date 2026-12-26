@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_GAIT_CONFIG, type FindingStatus } from '../gait/index.ts';
 import { assessProstheticGait, PROSTHETIC_DEVIATIONS, type ProstheticAssessment } from './index.ts';
 import { compareProstheticAssessments } from './compare.ts';
@@ -250,5 +250,18 @@ describe('historique, résumé et profil', () => {
     expect(validateProfile({ level: 'syme', side: 'right', amputationDate: '2026-02-30' }, '2026-11-22').ok).toBe(
       false,
     );
+  });
+});
+
+describe('date d’amputation', () => {
+  it('le soir, la date de demain est refusée et celle d’aujourd’hui acceptée (jour local)', () => {
+    process.env['TZ'] = 'America/Toronto';
+    vi.useFakeTimers({ now: new Date('2026-01-16T02:00:00.000Z') }); // 15 janvier, 21 h à Montréal
+    try {
+      const f = (amputationDate: string) => validateProfile({ level: 'transtibial', side: 'left', amputationDate }).ok;
+      expect([f('2026-01-15'), f('2026-01-16')]).toEqual([true, false]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

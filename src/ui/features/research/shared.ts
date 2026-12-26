@@ -1,5 +1,5 @@
 // Utilitaires communs des écrans du volet recherche : textes, style, base de données, contexte, petits gabarits.
-import { getLang } from '../../../../www/js/i18n.js';
+import { locale } from '../../../../www/js/i18n.js';
 import { getRecordsDb } from '../../../services/db/records.ts';
 import type { DatabasePort } from '../../../services/db/port.ts';
 import type { MeasureDefinition } from '../../../core/types/clinical.ts';
@@ -17,6 +17,7 @@ import { profile } from '../../app-state.ts';
 import { esc } from '../../components/html.ts';
 import { icon } from '../../components/icons.ts';
 import { makeT } from '../i18n.ts';
+import { bi, tx } from './content.ts';
 import { ensureFeatureCss } from '../feature-css.ts';
 import { currentUid } from '../session-user.ts';
 import { METRIC_LABELS, PHASE_LABELS, STRINGS } from './strings.ts';
@@ -24,9 +25,10 @@ import { METRIC_LABELS, PHASE_LABELS, STRINGS } from './strings.ts';
 export const t = makeT(STRINGS);
 export { esc };
 
-/** Texte bilingue → langue courante (repli : anglais pour les autres langues, français en français). */
-export const bi = (x: { fr: string; en: string } | string | undefined | null): string =>
-  !x ? '' : typeof x === 'string' ? x : getLang() === 'fr' ? x.fr : x.en;
+export { bi, tx };
+
+/** Unité affichée (les exports gardent l'unité enregistrée). */
+export const unitText = (u: string): string => tx(u);
 
 /** Charge la feuille de style du volet une seule fois (ne modifie pas index.html). */
 export function ensureCss(): void {
@@ -56,7 +58,7 @@ export const topbar = (title: string, back: string): string =>
 
 export function fmtNum(x: number | null | undefined, d = 1): string {
   if (x === null || x === undefined || !Number.isFinite(x)) return '–';
-  return (+x.toFixed(d)).toLocaleString(getLang() === 'fr' ? 'fr-CA' : 'en-CA');
+  return (+x.toFixed(d)).toLocaleString(locale());
 }
 
 export const digitsFor = (unit: string): number => (unit === 'm/s' || unit === 'm' || unit === 's' ? 2 : 1);
@@ -64,7 +66,7 @@ export const digitsFor = (unit: string): number => (unit === 'm/s' || unit === '
 export function fmtDate(iso: string): string {
   try {
     const d = new Date(iso.length === 10 ? `${iso}T12:00:00` : iso);
-    return d.toLocaleDateString(getLang() === 'fr' ? 'fr-CA' : 'en-CA', {
+    return d.toLocaleDateString(locale(), {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
@@ -109,7 +111,7 @@ export function describeMeasure(m: MeasureDefinition): string {
 export function promName(id: string): string {
   const d = INSTRUMENTS[id];
   if (!d) return id;
-  return typeof d.name === 'string' ? d.name : bi(d.name);
+  return bi(d.name);
 }
 
 /** Message d'erreur lisible. */

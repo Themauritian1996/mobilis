@@ -56,7 +56,6 @@ export function viewSession(): void {
   const done = new Set((todaySession()?.items || []).filter((i) => !i.partial).map((i) => i.id));
   const active = items.filter((x) => !x.skipped);
   const todo = active.filter((x) => !done.has(x.id));
-  const path = P.pathologyById(prof.pathology);
   const total = todo.reduce((a, x) => a + P.exerciseSeconds(x.dose), 0);
   const equip = [...new Set(active.flatMap((x) => EXERCISES[x.id]!.equip || []))];
   const have: string[] | null = haveList(prof);
@@ -66,6 +65,7 @@ export function viewSession(): void {
   const open = state.sessOpen || null;
   const week = P.weekNumber(prof);
   const pst = P.protocolStatus(prof); // post-op : un seul compteur (semaine après la chirurgie), pas deux
+  const painMax = P.painLimit(prof);
   const weekLbl = pst
     ? `${t('pr_week', { n: pst.week })} · ${t('pr_phase', { n: pst.phaseIndex + 1, m: pst.phaseCount })}`
     : `${t('week')} ${week} · ${t('phase')} ${prof.phase || 1}`;
@@ -129,7 +129,7 @@ export function viewSession(): void {
     <div class="card">
       <span class="eyebrow">${weekLbl}</span>
       <h3 style="margin:6px 0 10px">${esc(layName(prof.pathology))}</h3>
-      <div class="kpis"><div><b>${todo.length}</b><span>${t('exercises')}</span></div><div><b>~${mins(total)}</b><span>min</span></div><div><b>≤ ${path?.painMax ?? 4}</b><span>${t('sessPainMax')}</span></div></div>
+      <div class="kpis"><div><b>${todo.length}</b><span>${t('exercises')}</span></div><div><b>~${mins(total)}</b><span>min</span></div><div><b>≤ ${painMax}</b><span>${t('sessPainMax')}</span></div></div>
     </div>
     ${celebration}
     ${P.inFlare(prof) ? `<div class="banner neg" style="margin-top:10px">${icon('flame', 20)}<div><b>${t('flareOn')}</b><br>${t('flareOnD')}</div></div>` : ''}
@@ -146,7 +146,7 @@ export function viewSession(): void {
       </ul></div>
     <h2>${t('sessBefore')}</h2>
     <div class="card"><ul class="list-plain small" style="margin:0">
-      <li>${t('sessWarm')}</li><li>${t('sessPainRule', { n: path?.painMax ?? 4 })}</li><li>${t('sessStop')}</li><li>${t('sessAdjustTip')}</li></ul></div>
+      <li>${t('sessWarm')}</li><li>${t('sessPainRule', { n: painMax })}</li><li>${t('sessStop')}</li><li>${t('sessAdjustTip')}</li></ul></div>
     <h2>${t('sessList')}</h2>
     <div class="list">${items.map(row).join('')}</div>
     <p class="note">${t('sessOverNote')}</p>

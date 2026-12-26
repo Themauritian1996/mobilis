@@ -12,6 +12,7 @@ import {
   clearReminders,
   nextReminderAt,
   scheduleReminders,
+  trainedOn,
   type Appointment,
   type ReminderProfile,
 } from '../../domains/rehab/calendar.ts';
@@ -29,6 +30,7 @@ import { isNil } from '../util.ts';
 const { exceptionPatch } = P;
 const EXERCISES = EXERCISE_DATA as unknown as Record<string, { name: unknown } | undefined>;
 const key: (ts?: number) => string = P.todayKey;
+const doneToday = (): boolean => trainedOn(sessions(), key());
 
 type CalProfile = Profile & ReminderProfile;
 interface DayInfo {
@@ -135,7 +137,7 @@ export function viewCalendar(): void {
         .join('')}</div>
       <div class="legend" style="margin-top:12px"><span><i class="d-done"></i>${t('calDone')}</span><span><i class="d-plan" style="height:6px;width:6px;border-radius:50%"></i>${t('calPlanned')}</span><span><i class="d-miss"></i>${t('calMissed')}</span><span><i class="d-appt"></i>${t('calAppt')}</span></div>
     </div>
-    <div class="list" style="margin-top:10px"><div class="kpis"><div><b>${monthDone}</b><span>${t('sessionsMonth')}</span></div><div><b>${adh.pct}%</b><span>${t('adherence')}</span></div><div><b>${P.weekNumber(prof)}</b><span>${t('week')}</span></div></div></div>
+    <div class="list" style="margin-top:10px"><div class="kpis"><div><b>${monthDone}</b><span>${tp('sessionsMonth', monthDone)}</span></div><div><b>${adh.planned ? adh.pct + '%' : '–'}</b><span>${t('adherence')}</span></div><div><b>${P.weekNumber(prof)}</b><span>${t('week')}</span></div></div></div>
 
     <h2>${selDate.toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
     <div class="list">
@@ -153,7 +155,7 @@ export function viewCalendar(): void {
                 : (i.change ?? 0) < 0
                   ? '<span class="neg" title="−1">↓</span>'
                   : '';
-            return `<div class="toggle" style="padding:8px 0"><span><b>${esc(ex ? tr(ex.name) : i.id)}</b><br><small class="muted">${t('level')} ${i.level ?? '–'}/5 ${ch} · ${(i.sets || []).length} ${t('calSets')}${!isNil(i.pain) ? ` · ${t('calPain')} ${i.pain}/10` : ''}${!isNil(i.difficulty) ? ` · ${t('calDifficulty')} ${i.difficulty}/5` : ''}</small></span></div>`;
+            return `<div class="toggle" style="padding:8px 0"><span><b>${esc(ex ? tr(ex.name) : i.id)}</b><br><small class="muted">${t('level')} ${i.level ?? '–'}/5 ${ch} · ${(i.sets || []).length} ${tp('calSets', (i.sets || []).length)}${!isNil(i.pain) ? ` · ${t('calPain')} ${i.pain}/10` : ''}${!isNil(i.difficulty) ? ` · ${t('calDifficulty')} ${i.difficulty}/5` : ''}</small></span></div>`;
           })
           .join('')}</div>`,
         )
@@ -165,9 +167,8 @@ export function viewCalendar(): void {
           : ''
       }
       ${!daySessions.length && !si.planned && !si.appt.length ? `<div class="toggle"><span class="muted">${inSkip ? t('calRestChosen') : t('restDay')}</span></div>` : ''}
-      ${actions.length ? `<div class="row wrap" style="gap:8px;margin-top:4px">${actions.join('')}</div>` : ''}
+      ${actions.length ? `<div class="row wrap cal-actions">${actions.join('')}</div>` : ''}
       ${si.appt.map((a) => `<div class="toggle"><span><b>${t('calAppt')}${a.time ? ' · ' + esc(a.time) : ''}</b><br><small class="muted">${esc(a.note || '')}</small></span>${a.fromRx ? '' : `<button class="btn sm danger" data-del="${a._i}" aria-label="${t('remove')} ${esc(a.date)}">${t('remove')}</button>`}</div>`).join('')}
-      ${!daySessions.length && !si.planned && !si.appt.length ? `<div class="toggle"><span class="muted">${t('restDay')}</span></div>` : ''}
     </div>
 
     <h2>${t('addAppt')}</h2>
@@ -215,7 +216,7 @@ export function viewCalendar(): void {
         if (!canToggleDay(cur, d)) return toast(t('calLastDay')); // le dernier jour d'entraînement ne se retire pas : on l'explique
         const days: number[] = toggleDay(cur, d);
         await updateProfile({ days, perWeek: days.length });
-        if (remindOn()) await scheduleReminders(profile() as CalProfile);
+        if (remindOn()) await scheduleReminders(profile() as CalProfile, doneToday());
         viewCalendar();
       }),
   );
@@ -227,7 +228,7 @@ export function viewCalendar(): void {
       { date, time: q<HTMLInputElement>('#at')!.value, note: q<HTMLInputElement>('#an')!.value.trim() },
     ];
     await updateProfile({ appointments: list });
-    if (remindOn()) await scheduleReminders(profile() as CalProfile);
+    if (remindOn()) await scheduleReminders(profile() as CalProfile, doneToday());
     C.sel = date;
     toast(t('apptAdded'));
     viewCalendar();
@@ -238,14 +239,14 @@ export function viewCalendar(): void {
         await updateProfile({
           appointments: removeAt((profile() as CalProfile).appointments || [], +(b.dataset['del'] ?? 0)),
         });
-        if (remindOn()) await scheduleReminders(profile() as CalProfile);
+        if (remindOn()) await scheduleReminders(profile() as CalProfile, doneToday());
         toast(t('saved'));
         viewCalendar();
       }),
   );
   const apply = async (op: string, to?: string): Promise<void> => {
     await updateProfile({ ...exceptionPatch(profile() ?? {}, op, C.sel as string, to) });
-    if (remindOn()) await scheduleReminders(profile() as CalProfile);
+    if (remindOn()) await scheduleReminders(profile() as CalProfile, doneToday());
     toast(t('saved'));
     viewCalendar();
   };
@@ -295,7 +296,7 @@ export function viewCalendar(): void {
     rem.onclick = async () => {
       const on = !remind.on;
       const p = await updateProfile({ remind: { ...remind, on } });
-      const ok = on ? await scheduleReminders(p as CalProfile) : await clearReminders();
+      const ok = on ? await scheduleReminders(p as CalProfile, doneToday()) : await clearReminders();
       if (on && !ok) {
         await updateProfile({ remind: { ...remind, on: false } });
         toast(t('notifDenied'), 4000);
@@ -306,7 +307,7 @@ export function viewCalendar(): void {
   if (rt)
     rt.onchange = async () => {
       const p = (await updateProfile({ remind: { ...remind, time: rt.value || '18:00' } })) as CalProfile;
-      if (p.remind?.on) await scheduleReminders(p);
+      if (p.remind?.on) await scheduleReminders(p, doneToday());
       armWebReminder();
       toast(t('saved'));
     };
@@ -361,7 +362,7 @@ export function armWebReminder(): void {
   wrTimer = setTimeout(
     async () => {
       const p = profile();
-      if (p && P.isPlannedDay(p, key()) && !sessions().some((x) => key(x.date) === key())) {
+      if (p && P.isPlannedDay(p, key()) && !doneToday()) {
         const opts = { body: t('remindBody'), icon: 'icons/icon-192.png', tag: 'mobilis-daily' };
         try {
           const reg = await navigator.serviceWorker?.getRegistration?.();
@@ -386,17 +387,19 @@ if (typeof document !== 'undefined')
   });
 
 // ---------- Rappels (APK) ----------
-// Les rappels sont ponctuels (6 semaines) : on les replanifie une fois par jour à l'ouverture de l'app
+// Les rappels sont ponctuels (6 semaines) : on les replanifie une fois par jour à l'ouverture de l'app, et dès que la
+// séance du jour est enregistrée (ou supprimée), pour ne pas rappeler une séance déjà faite.
 export function refreshReminders(prof?: CalProfile | null): void {
   armWebReminder();
   if (!prof?.remind?.on || !store.isNative()) return;
   try {
-    if (localStorage.getItem('mobilis.remindDay') === P.todayKey()) return;
-    localStorage.setItem('mobilis.remindDay', P.todayKey());
+    const stamp = P.todayKey() + (doneToday() ? ':done' : '');
+    if (localStorage.getItem('mobilis.remindDay') === stamp) return;
+    localStorage.setItem('mobilis.remindDay', stamp);
   } catch {
     /* stockage indisponible : on replanifie quand même */
   }
-  void scheduleReminders(prof);
+  void scheduleReminders(prof, doneToday());
 }
 
 // ---------- Export agenda (.ics) pour le site web ----------

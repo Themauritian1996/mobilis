@@ -3,6 +3,18 @@ import { createFirebaseAuth, createFirebaseLoader, type FirebaseSdk } from '../.
 import { createFirestoreDatabase, createLegacyCloudRepo } from './index.ts';
 import type { FsDocSnap } from '../../auth/firebase/sdk.ts';
 
+const isMap = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+const hasUndefined = (x: unknown): boolean =>
+  x === undefined || (!!x && typeof x === 'object' && Object.values(x).some(hasUndefined));
+const deepMerge = (a: Record<string, unknown>, b: Record<string, unknown>): Record<string, unknown> => {
+  const o = { ...a };
+  for (const [k, v] of Object.entries(b)) {
+    const prev = o[k];
+    o[k] = isMap(v) && isMap(prev) && Object.keys(v).length ? deepMerge(prev, v) : v;
+  }
+  return o;
+};
+
 /** Faux SDK Firebase : Firestore en mémoire (chemin → document), aucun appel réseau. */
 function fakeSdk() {
   const store = new Map<string, Record<string, unknown>>();
@@ -44,9 +56,14 @@ function fakeSdk() {
     doc: (_db: unknown, ...p: string[]) => path(p),
     collection: (_db: unknown, ...p: string[]) => ({ col: path(p) }),
     getDoc: async (ref: unknown) => snap(ref as string),
-    setDoc: async (ref: unknown, data: unknown, opt?: { merge: boolean }) => {
+    // Comme le vrai SDK : `undefined` refusé (même imbriqué), `merge` fusionne en profondeur, `mergeFields` remplace.
+    setDoc: async (ref: unknown, data: unknown, opt?: { merge?: boolean; mergeFields?: string[] }) => {
       const p = ref as string;
-      store.set(p, opt?.merge ? { ...store.get(p), ...(data as object) } : { ...(data as object) });
+      if (hasUndefined(data)) throw new Error('Unsupported field value: undefined');
+      const d = structuredClone(data) as Record<string, unknown>;
+      if (opt?.mergeFields)
+        store.set(p, { ...store.get(p), ...Object.fromEntries(opt.mergeFields.map((k) => [k, d[k]])) });
+      else store.set(p, opt?.merge ? deepMerge(store.get(p) ?? {}, d) : d);
     },
     getDocs: async (q: unknown) => {
       const base = (q as { col?: string; base?: string }).col ?? (q as { base: string }).base;
@@ -138,6 +155,52 @@ describe('adaptateur Firestore (SDK simulé)', () => {
     expect(await repo.getRx('ABC234')).toEqual({ code: 'ABC234', by: 'u1' });
     await repo.patchRx('ABC234', { archived: true });
     expect(f.store.get('rx/ABC234')).toMatchObject({ archived: true, by: 'u1' });
+  });
+
+  it('profil : une clé retirée d’un réglage imbriqué ne revient pas au rechargement', async () => {
+    const f = fakeSdk();
+    const repo = createLegacyCloudRepo(createFirebaseLoader(config, async () => f.sdk));
+    await repo.mergeUser('u1', { journal: [{ day: '2026-01-01' }] });
+    await repo.mergeUser('u1', {
+      profile: { swaps: { a: 'b', c: 'd' }, doseOver: { a: { sets: 2 }, c: { sets: 1 } } },
+    });
+    await repo.mergeUser('u1', { profile: { swaps: { c: 'd' }, doseOver: { c: { sets: 1 } } } });
+    const { user } = await repo.readUser('u1');
+    expect(user!['profile']).toEqual({ swaps: { c: 'd' }, doseOver: { c: { sets: 1 } } });
+    expect(user!['journal']).toEqual([{ day: '2026-01-01' }]); // les autres champs restent
+  });
+
+  it('champ `undefined` : le profil, la séance et le suivi partagé sont enregistrés quand même', async () => {
+    const f = fakeSdk();
+    const repo = createLegacyCloudRepo(createFirebaseLoader(config, async () => f.sdk));
+    await repo.mergeUser('u1', { profile: { phase: 2, clinician: undefined } });
+    await repo.putSession('u1', { id: 's1', items: [{ id: 'squat', pain: 3, reason: undefined }] });
+    await repo.putProgress('ABC234', 'u1', { rom: [{ t: 'x', s: undefined }] });
+    expect(f.store.get('users/u1')!['profile']).toEqual({ phase: 2 });
+    expect(f.store.get('users/u1/sessions/s1')).toEqual({ id: 's1', items: [{ id: 'squat', pain: 3 }] });
+    expect(f.store.get('rx/ABC234/progress/u1')).toMatchObject({ rom: [{ t: 'x' }] });
+  });
+
+  it('liste des séances venant de la mémoire (connexion perdue) : erreur réseau, pas « aucune séance »', async () => {
+    const f = fakeSdk();
+    const sdk = { ...f.sdk, getDocs: async () => ({ docs: [], metadata: { fromCache: true } }) };
+    const repo = createLegacyCloudRepo(createFirebaseLoader(config, async () => sdk));
+    await expect(repo.readUser('u1')).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('partage retiré : suivi et demande v2 supprimés ; suppression du compte : tous les programmes déjà partagés', async () => {
+    const f = fakeSdk();
+    const repo = createLegacyCloudRepo(createFirebaseLoader(config, async () => f.sdk));
+    for (const c of ['AAA111', 'BBB222', 'CCC333'])
+      for (const sub of ['progress', 'links']) for (const who of ['u1', 'u2']) f.store.set(`rx/${c}/${sub}/${who}`, {});
+    await repo.removeShared('AAA111', 'u1');
+    expect([...f.store.keys()].filter((k) => k.startsWith('rx/AAA111'))).toEqual([
+      'rx/AAA111/progress/u2',
+      'rx/AAA111/links/u2',
+    ]);
+    await repo.deleteAccount('u1', ['BBB222', 'CCC333']);
+    expect([...f.store.keys()].filter((k) => k.endsWith('/u1'))).toEqual([]);
+    expect([...f.store.keys()].filter((k) => k.endsWith('/u2'))).toHaveLength(6);
   });
 
   it('suppression du compte : séances, suivi, programmes et profil', async () => {

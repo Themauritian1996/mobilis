@@ -400,11 +400,14 @@ export type ProfileValidation =
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const OPTIONAL = ['etiology', 'footType', 'kneeType', 'socket', 'suspension', 'assistiveDevice'] as const;
 
+/** Date locale du jour (AAAA-MM-JJ) : en UTC, « demain » serait accepté le soir. */
+function localToday(d: Date = new Date()): string {
+  const p = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 /** Valide et nettoie le formulaire : niveau et côté obligatoires, date ISO valide et non future, champs libres rognés. */
-export function validateProfile(
-  f: ProfileForm,
-  today: string = new Date().toISOString().slice(0, 10),
-): ProfileValidation {
+export function validateProfile(f: ProfileForm, today: string = localToday()): ProfileValidation {
   const errors: ('level' | 'side' | 'date')[] = [];
   if (!(PROSTHESIS_LEVELS as readonly string[]).includes(f.level)) errors.push('level');
   if (!(PROSTHESIS_SIDES as readonly string[]).includes(f.side)) errors.push('side');

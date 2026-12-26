@@ -31,3 +31,49 @@ jobs:
             exit 0
           fi
           exit "$code"
+
+  # Règles Firestore (accès aux données des patients) sur l'émulateur local : aucun secret, rien n'est publié.
+  rules:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firebase-emulators-15.35.0
+      - name: Tests des règles
+        run: npm run test:rules:emulator
+
+  # Séance, amplitude, superposition et hébergement dans un vrai navigateur, avec les vrais modèles MediaPipe.
+  e2e:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Chromium + ffmpeg
+        run: |
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: bash scripts/fetch-model.sh
+      - run: npm run build
+      - name: Séance
+        run: npm run test:e2e:session
+      - name: Hébergement
+        run: node tests/hosting.e2e.mjs
+      - name: Superposition, amplitude, caméra
+        run: npm run test:e2e:dist

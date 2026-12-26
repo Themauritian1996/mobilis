@@ -92,6 +92,7 @@ import {
   type SetSummary,
   applyMoveMismatch,
   doseText,
+  feedbackReady,
   finishItem,
   guidedSummary,
   isEmptySet,
@@ -119,6 +120,7 @@ import {
   syncProgress,
   updateProfile,
 } from '../app-state.ts';
+import { refreshReminders } from './calendar.ts';
 import { esc, sleep } from '../components/html.ts';
 import { icon, IC } from '../components/icons.ts';
 import { toast } from '../components/toast.ts';
@@ -305,10 +307,12 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
   const item = P.todaysProgram(prof).find((x: { id: string }) => x.id === id);
   const level: number = item ? item.level : P.levelOf(prof, id);
   const dose = (item ? item.dose : P.doseFor(id, level, P.inFlare(prof))) as DoseLike;
-  const path = P.pathologyById(prof['pathology']) || {
+  const pathology = P.pathologyById(prof['pathology']) || {
     name: { fr: 'Exercice libre', en: 'Free exercise' },
     painMax: 4,
   };
+  // Post-op : limite de douleur de la phase, la même que celle appliquée à la progression (program.adjustLevel)
+  const path = { ...pathology, painMax: P.painLimit(prof) };
   const planes = ex.track ? Object.keys(ex.track.planes) : [];
   const handEx = ex.track?.kind === 'hand'; // poignet / main / pouce : suivi des 21 points de la main
   const fine = fineKind(ex);
@@ -394,7 +398,6 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       <button class="icon-btn" data-t="replace" hidden aria-label="${t('pl_reframe')}" title="${t('pl_reframe')}">${icon('cam', 20)}</button>
       <button class="icon-btn" data-t="video" aria-pressed="true"></button>
       <button class="icon-btn" data-t="flip" aria-label="${t('camSwitch')}" title="${t('camSwitch')}">${icon('flip', 20)}</button></div></div>
-    <div id="cbadge"></div>
     <div class="vid-off" hidden>${icon('eyeOff', 18)} <span>${t('videoOffNote')}</span></div>
     <div class="depth" hidden><i style="height:0"></i></div>
     <div class="counter" hidden><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" stroke="rgba(255,255,255,.18)" stroke-width="5" fill="none"/><circle id="ring" cx="50" cy="50" r="44" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" stroke-dasharray="${RING}" stroke-dashoffset="${RING}"/></svg><div class="val"><div><b id="cnt">0</b><small id="cntlbl"></small></div></div></div>
@@ -405,6 +408,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       <div class="place-btns"><button class="btn sm ghost" data-t="place-ai" hidden>${icon('spark', 14)} ${t('pl_ai')}</button><button class="btn sm ghost" data-t="place-skip">${t('pl_skip')}</button></div></div>
     <div class="center-msg" hidden></div>
     <div class="setup" hidden></div></div>
+    <div id="cbadge"></div>
     <div class="bottom"><button class="btn ghost" data-t="guided">${t('doGuided')}</button><button class="btn ghost" data-t="cancel" hidden>${t('cancel')}</button><button class="btn ghost" data-t="pause" hidden>${icon('pause', 18)} ${t('pause')}</button><button class="btn" data-t="end" hidden>${t('endSet')}</button></div>`;
   document.body.appendChild(root);
   const appEl = document.getElementById('app');
@@ -2457,10 +2461,9 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
     const all = sessions();
     const sess = todaySession(true) as DaySession;
     const needCheckin = !sess.checkin && !sess.items.length && all.length > 0;
-    const painBase = (prof['painBase'] as number | undefined) ?? 2;
-    const fb: { pain: number; difficulty: number; checkin: string | undefined; note: string } = {
-      pain: Math.min(painBase, path.painMax as number),
-      difficulty: 3,
+    const fb: { pain: number | null; difficulty: number | null; checkin: string | undefined; note: string } = {
+      pain: null,
+      difficulty: null,
       checkin: sess.checkin as string | undefined,
       note: '',
     };
@@ -2476,47 +2479,55 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
           ? `<span class="spinner sm"></span> ${t('micTranscribing')}`
           : `${icon('mic', 16)} ${t('micStart')}`;
     const draw = (): void => {
-      const over = fb.pain > (path.painMax as number);
+      const over = fb.pain !== null && fb.pain > (path.painMax as number);
+      const ready = feedbackReady(fb, needCheckin);
       bg.innerHTML = `<div class="sheet"><div class="grab"></div><h3>${t('feedbackTitle')}</h3>
         ${
           needCheckin
             ? `<div class="card" style="margin:12px 0"><b class="small">${t('checkinTitle')}</b><p class="small muted" style="margin:2px 0 8px">${t('checkinQ')}</p>
-          <div class="seg">${['better', 'same', 'worse'].map((k) => `<button data-ci="${k}" class="${fb.checkin === k ? 'on' : ''}">${t(k)}</button>`).join('')}</div></div>`
+          <div class="seg">${['better', 'same', 'worse'].map((k) => `<button data-ci="${k}" aria-pressed="${fb.checkin === k}" class="${fb.checkin === k ? 'on' : ''}">${t(k)}</button>`).join('')}</div></div>`
             : ''
         }
-        <div class="card" style="margin:12px 0"><div class="row between"><b>${t('painDuring')}</b><span class="mid ${over ? 'neg' : ''}" id="pv">${fb.pain}</span></div>
-        <input type="range" min="0" max="10" value="${fb.pain}" id="pain" aria-label="${t('painDuring')}"><div class="scale"><span>0</span><span>${t('limit')} ${path.painMax}</span><span>10</span></div>
+        <div class="card" style="margin:12px 0"><div class="row between"><b>${t('painDuring')}</b><span class="mid ${over ? 'neg' : ''}" id="pv">${fb.pain ?? '–'}</span></div>
+        <div class="rp-scale" dir="ltr" role="group" aria-label="${t('painDuring')}" style="margin:8px 0;grid-template-columns:repeat(6,minmax(0,1fr))">${Array.from({ length: 11 }, (_, n) => `<button type="button" data-pn="${n}" aria-pressed="${fb.pain === n}" class="${fb.pain === n ? 'on' : ''}">${n}</button>`).join('')}</div><div class="scale"><span>0</span><span>${t('limit')} ${path.painMax}</span><span>10</span></div>
         <div id="pw" class="banner neg" style="margin-top:8px" ${over ? '' : 'hidden'}>${t('painStop')}</div></div>
-        <b>${t('difficulty')}</b><div class="seg" style="margin:8px 0 14px">${[1, 2, 3, 4, 5].map((n) => `<button data-df="${n}" class="${fb.difficulty === n ? 'on' : ''}">${t('d' + n)}</button>`).join('')}</div>
+        <b>${t('difficulty')}</b><div class="seg" role="group" aria-label="${t('difficulty')}" style="margin:8px 0 14px">${[1, 2, 3, 4, 5].map((n) => `<button data-df="${n}" aria-pressed="${fb.difficulty === n}" class="${fb.difficulty === n ? 'on' : ''}">${t('d' + n)}</button>`).join('')}</div>
         <label class="field comment-box"><span>${t('commentLabel')}</span><textarea class="input" id="note" placeholder="${t('commentPh')}" maxlength="400">${esc(fb.note)}</textarea></label>
         <div class="mic-row" style="margin:-4px 0 16px"><button class="mic-btn ${micState === 'listening' ? 'rec' : ''}" id="mic" type="button" ${micState === 'transcribing' ? 'disabled' : ''}>${micLabel()}</button><small class="muted" id="micmsg">${micState === 'listening' ? t('micListening') : ''}</small></div>
-        <button class="btn" data-s="save" ${needCheckin && !fb.checkin ? 'disabled' : ''}>${t('save')}</button></div>`;
+        ${ready ? '' : `<p class="note" id="fbneed" style="margin:0 0 8px">${t('fbChoose')}</p>`}
+        <button class="btn" data-s="save" ${ready ? '' : 'disabled aria-describedby="fbneed"'}>${t('save')}</button></div>`;
       bg.querySelectorAll<HTMLElement>('[data-ci]').forEach((b) => {
         b.onclick = () => {
           fb.checkin = b.dataset['ci'];
-          draw();
+          redraw(`[data-ci="${fb.checkin}"]`);
         };
       });
       bg.querySelectorAll<HTMLElement>('[data-df]').forEach((b) => {
         b.onclick = () => {
           fb.difficulty = +(b.dataset['df'] ?? 0);
-          draw();
+          redraw(`[data-df="${fb.difficulty}"]`);
         };
       });
-      const r = bg.querySelector<HTMLInputElement>('#pain') as HTMLInputElement;
-      r.oninput = () => {
-        fb.pain = +r.value;
-        const pv = bg.querySelector<HTMLElement>('#pv') as HTMLElement;
-        pv.textContent = r.value;
-        pv.classList.toggle('neg', fb.pain > (path.painMax as number));
-        (bg.querySelector<HTMLElement>('#pw') as HTMLElement).hidden = fb.pain <= (path.painMax as number);
-      };
+      bg.querySelectorAll<HTMLElement>('[data-pn]').forEach((b) => {
+        b.onclick = () => {
+          fb.pain = +(b.dataset['pn'] ?? 0);
+          redraw(`[data-pn="${fb.pain}"]`);
+        };
+      });
       const note = bg.querySelector<HTMLTextAreaElement>('#note') as HTMLTextAreaElement;
       note.oninput = () => {
         fb.note = note.value;
       };
       (bg.querySelector<HTMLElement>('#mic') as HTMLElement).onclick = () => void mic();
       (bg.querySelector<HTMLElement>('[data-s="save"]') as HTMLElement).onclick = () => void save();
+    };
+    /** Redessine sans perdre la position ni le focus (clavier, lecteur d'écran) du choix qui vient d'être fait. */
+    const redraw = (focus: string): void => {
+      const y = bg.querySelector('.sheet')?.scrollTop ?? 0;
+      draw();
+      const sh = bg.querySelector('.sheet');
+      if (sh) sh.scrollTop = y;
+      bg.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
     };
     // Dictée : le texte s'ajoute à ce que le patient a déjà écrit
     async function mic(): Promise<void> {
@@ -2560,7 +2571,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       });
     }
     async function save(): Promise<void> {
-      if (saving) return;
+      if (saving || !feedbackReady(fb, needCheckin)) return;
       saving = true;
       const sets = validSets();
       if (!sets.length) {
@@ -2574,7 +2585,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       if (needCheckin) sess.checkin = fb.checkin;
       const { item: it, adj } = finishItem(
         { id, level, sets, pain: fb.pain, difficulty: fb.difficulty, note: fb.note },
-        prof,
+        curProfile(), // programme peut-être mis à jour par le clinicien pendant l'exercice
         all,
         sess.checkin as string | undefined,
         sess.items,
@@ -2587,6 +2598,7 @@ export function viewTrain(id: string, cleanup: (() => void)[]): void {
       });
       state.data = await store.loadData();
       void syncProgress();
+      refreshReminders(curProfile()); // APK : pas de rappel aujourd'hui, la séance est faite
       if (curProfile()['role'] !== 'clinician')
         void import('../../../www/js/badges.js')
           .then((m) => m.syncBadges())

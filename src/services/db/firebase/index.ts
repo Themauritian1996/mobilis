@@ -13,6 +13,12 @@ import type { DatabasePort } from '../port.ts';
 /** Document Firestore tel que lu : objet JSON quelconque (les clés sont celles écrites par l'app). */
 export type CloudDoc = Record<string, unknown>;
 
+/**
+ * Forme acceptée par Firestore : `setDoc` REFUSE tout le document dès qu'un champ imbriqué vaut `undefined`
+ * (l'écriture était alors perdue en silence). Même forme que la copie locale (JSON) : champs `undefined` omis.
+ */
+const clean = <T extends object>(doc: T): T => JSON.parse(JSON.stringify(doc)) as T;
+
 export function createFirestoreDatabase(load: FirebaseLoader): DatabasePort {
   return {
     async get(col, id) {
@@ -56,12 +62,21 @@ export function createFirestoreDatabase(load: FirebaseLoader): DatabasePort {
 export interface LegacyCloudRepo {
   /** `users/{uid}` + `users/{uid}/sessions` triées par date. */
   readUser(uid: string): Promise<{ user: CloudDoc | null; sessions: CloudDoc[] }>;
-  /** Fusionne `patch` dans `users/{uid}` (ajoute `updated: Date.now()`). */
+  /**
+   * `stampedAt` = `updated` : écrit par la 2.1 ou plus (sinon, dernière écriture d'un appareil resté en 2.0, voir store.ts).
+   * Remplace dans `users/{uid}` les champs de premier niveau de `patch` (ajoute `updated: Date.now()`), sans toucher aux
+   * autres. Pas de `merge: true` : il fusionne aussi les objets imbriqués, donc une clé retirée du profil (remplacement
+   * annulé, réglage réinitialisé, jour déplacé…) resterait en ligne et reviendrait au rechargement.
+   */
   mergeUser(uid: string, patch: CloudDoc): Promise<void>;
   putSession(uid: string, session: CloudDoc & { id: string }): Promise<void>;
   removeSession(uid: string, id: string): Promise<void>;
-  /** Supprime profil, séances, suivi partagé et programmes créés par ce compte. Retourne le nombre de documents supprimés. */
-  deleteAccount(uid: string, rxCode: string | null | undefined): Promise<number>;
+  /** Retire ce que le patient partage avec l'auteur du programme : suivi et demande de transmission v2 (règles : patient). */
+  removeShared(code: string, uid: string): Promise<number>;
+  /** Document `users/{uid}` seul (null : absent). Lève une erreur hors ligne. */
+  readUserDoc(uid: string): Promise<CloudDoc | null>;
+  /** `rxCodes` : tous les programmes avec lesquels le compte a pu partager. Supprime profil, séances, suivis partagés et programmes créés par ce compte. Retourne le nombre de documents supprimés. */
+  deleteAccount(uid: string, rxCodes: string | readonly string[] | null | undefined): Promise<number>;
   getRx(code: string): Promise<CloudDoc | null>;
   putRx(code: string, data: CloudDoc): Promise<void>;
   patchRx(code: string, patch: CloudDoc): Promise<void>;
@@ -89,43 +104,55 @@ export function createLegacyCloudRepo(load: FirebaseLoader): LegacyCloudRepo {
     }
     return n;
   };
+  const removeShared = async (code: string, uid: string): Promise<number> => {
+    const { db, m } = await load();
+    let n = 0;
+    for (const sub of ['progress', 'links']) {
+      try {
+        await m.deleteDoc(m.doc(db, 'rx', code, sub, uid));
+        if (sub === 'progress') n++;
+      } catch (e) {
+        if (isNetworkError(e)) throw e;
+        if (sub === 'progress') console.warn('Suivi partagé non supprimé', e);
+      }
+    }
+    return n;
+  };
   return {
+    removeShared,
+    async readUserDoc(uid) {
+      const { db, m } = await load();
+      const snap = await m.getDoc(m.doc(db, 'users', uid));
+      return snap.exists() ? snap.data() : null;
+    },
     async readUser(uid) {
       const { db, m } = await load();
       const snap = await m.getDoc(m.doc(db, 'users', uid));
       const user = snap.exists() ? snap.data() : null;
       const qs = await m.getDocs(m.query(m.collection(db, 'users', uid, 'sessions'), m.orderBy('date')));
+      // Liste vide « hors ligne » : ne jamais la prendre pour « tout supprimé »
+      if (qs.metadata?.fromCache)
+        throw Object.assign(new Error('Séances illisibles hors ligne'), { code: 'unavailable' });
       return { user, sessions: qs.docs.map((d) => d.data()) };
     },
     async mergeUser(uid, patch) {
       const { db, m } = await load();
-      await m.setDoc(m.doc(db, 'users', uid), { ...patch, updated: Date.now() }, { merge: true });
+      const now = Date.now();
+      const doc = clean({ ...patch, updated: now, stampedAt: now });
+      await m.setDoc(m.doc(db, 'users', uid), doc, { mergeFields: Object.keys(doc) });
     },
     async putSession(uid, session) {
       const { db, m } = await load();
-      await m.setDoc(m.doc(db, 'users', uid, 'sessions', session.id), session);
+      await m.setDoc(m.doc(db, 'users', uid, 'sessions', session.id), clean(session));
     },
     async removeSession(uid, id) {
       const { db, m } = await load();
       await m.deleteDoc(m.doc(db, 'users', uid, 'sessions', id));
     },
-    async deleteAccount(uid, rxCode) {
+    async deleteAccount(uid, rxCodes) {
       const { db, m } = await load();
       let n = 0;
-      if (rxCode) {
-        try {
-          await m.deleteDoc(m.doc(db, 'rx', rxCode, 'progress', uid));
-          n++;
-        } catch (e) {
-          if (isNetworkError(e)) throw e;
-        }
-        // v2 : demande de transmission du dossier (rx/{code}/links/{uid}).
-        try {
-          await m.deleteDoc(m.doc(db, 'rx', rxCode, 'links', uid));
-        } catch (e) {
-          if (isNetworkError(e)) throw e;
-        }
-      }
+      for (const code of new Set([rxCodes ?? []].flat())) n += await removeShared(code, uid);
       const qs = await m.getDocs(m.collection(db, 'users', uid, 'sessions'));
       for (const d of qs.docs) {
         await m.deleteDoc(d.ref);
@@ -162,7 +189,7 @@ export function createLegacyCloudRepo(load: FirebaseLoader): LegacyCloudRepo {
     },
     async putRx(code, data) {
       const { db, m } = await load();
-      await m.setDoc(m.doc(db, 'rx', code), data);
+      await m.setDoc(m.doc(db, 'rx', code), clean(data));
     },
     async patchRx(code, patch) {
       const { db, m } = await load();
@@ -191,7 +218,7 @@ export function createLegacyCloudRepo(load: FirebaseLoader): LegacyCloudRepo {
     },
     async putProgress(code, uid, summary) {
       const { db, m } = await load();
-      await m.setDoc(m.doc(db, 'rx', code, 'progress', uid), { ...summary, uid, updated: Date.now() });
+      await m.setDoc(m.doc(db, 'rx', code, 'progress', uid), clean({ ...summary, uid, updated: Date.now() }));
     },
   };
 }

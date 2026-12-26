@@ -51,7 +51,7 @@ export const LEGACY_CONFIG_VALUES: LegacyConfigValues = {
     projectId: 'mobilis-6828b',
     appId: '1:661952244751:web:570268f53abdb0c8d6477a',
   },
-  siteUrl: 'https://themauritian1996.github.io/mobilis',
+  siteUrl: 'https://mobilis-96a.pages.dev',
   coachEndpoint: '',
   geminiModel: 'gemini-flash-latest',
   geminiFastModels: ['gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'],

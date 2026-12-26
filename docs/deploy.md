@@ -1,3 +1,5 @@
+> **Déc. 2026 : l'hébergement retenu est Cloudflare Pages, voir `docs/hebergement-prive.md`.** Ce guide Firebase reste une solution de rechange.
+
 # Hébergement privé de Mobilis (Firebase) — guide pas à pas
 
 But : que Mobilis soit accessible **seulement par lien** (et non plus via un dépôt GitHub public), et que l'APK de test aille seulement à des testeurs choisis.
@@ -13,7 +15,7 @@ But : que Mobilis soit accessible **seulement par lien** (et non plus via un dé
 | `.github/workflows/hosting-live.yml` | Site **live** : lancement **manuel** seulement, depuis `main` |
 | `.github/workflows/apk-distribution.yml` | APK de test (debug) envoyé au groupe de testeurs `testeurs` via Firebase App Distribution |
 
-La politique de sécurité de contenu (CSP) est en mode **Report-Only** : elle signale les violations dans la console du navigateur sans rien bloquer. L'app utilise des scripts en ligne (`index.html`) et un service worker ; après quelques jours sans alerte (ouvre la console, onglet Console, sur l'aperçu), on pourra la passer en mode bloquant en renommant `Content-Security-Policy-Report-Only` en `Content-Security-Policy` dans `firebase.json`. Origines autorisées : Firebase/Google (`*.googleapis.com`, `*.firebaseapp.com`, `*.firebaseio.com`), Gemini (`generativelanguage.googleapis.com`, y compris le WebSocket du coach en direct), les modèles MediaPipe (`storage.googleapis.com`), et le relais IA éventuel (`*.pages.dev`, Cloudflare). Si ton relais est ailleurs, ajoute son adresse dans `connect-src`.
+La politique de sécurité de contenu (CSP) est **active** (bloquante) et sans script en ligne. Origines autorisées : Firebase/Google (`*.googleapis.com`, `*.firebaseapp.com`, `*.firebaseio.com`), Gemini (`generativelanguage.googleapis.com`, y compris le WebSocket du coach en direct), les modèles MediaPipe (`storage.googleapis.com`), et le relais IA éventuel (`*.pages.dev`, Cloudflare). Si ton relais est ailleurs, ajoute son adresse dans `connect-src`.
 
 ## Étape A (TOI) : créer le compte de service et le secret GitHub
 

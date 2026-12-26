@@ -54,7 +54,20 @@ jobs:
           f=android/app/src/main/res/values/ic_launcher_background.xml
           if [ -f "$f" ]; then sed -i 's#<color name="ic_launcher_background">[^<]*</color>#<color name="ic_launcher_background">\#2747D4</color>#' "$f"; fi
 
-      - name: Signature (facultatif)
+      # Version lisible (package.json) et numéro croissant : Android refuse d'installer une version au numéro plus petit.
+      - name: Numéro de version
+        run: |
+          V=$(node -p "require('./package.json').version")
+          sed -i -E "s/versionCode [0-9]+/versionCode $((1000 + GITHUB_RUN_NUMBER))/; s/versionName \"[^\"]*\"/versionName \"$V\"/" android/app/build.gradle
+          grep -E "version(Code|Name)" android/app/build.gradle
+
+      # Sans clé fixe, chaque compilation est signée par une clé différente : Android refuse la mise à jour et il faut
+      # désinstaller l'app, ce qui efface les données locales. Voir docs/hebergement-prive.md.
+      - name: Avertissement signature
+        if: env.HAS_KEYSTORE != 'true'
+        run: echo "::warning::APK signé avec une clé temporaire. Il ne pourra pas mettre à jour une version déjà installée. Lance scripts/cle-android.sh une fois."
+
+      - name: Signature
         if: env.HAS_KEYSTORE == 'true'
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

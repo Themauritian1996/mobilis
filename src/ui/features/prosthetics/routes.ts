@@ -3,6 +3,7 @@
 import { registerNav, registerRoute } from '../registry.ts';
 import { viewProsthesisPatient } from './patient-view.ts';
 import { viewProsthesisChecklist, viewProsthesisReport } from './report-view.ts';
+import { t } from './strings.ts';
 
 const gate = { flag: 'gait', roles: ['clinician'] } as const;
 
@@ -15,6 +16,7 @@ registerRoute({ name: 'prothese-liste', ...gate, render: (ctx) => viewProsthesis
 registerNav({
   id: 'prosthetics',
   labelKey: 'prosthetics.nav',
+  label: () => t('nav'),
   href: '#/patients',
   ...gate,
   place: 'clinic',

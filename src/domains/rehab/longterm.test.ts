@@ -10,6 +10,8 @@ import {
   weekOrder,
   weekStartFor,
 } from './longterm.ts';
+import * as L from './longterm.ts';
+import * as P from './program.ts';
 
 const DAY = 86400000;
 
@@ -48,5 +50,31 @@ describe('long terme : fonctions pures', () => {
     expect(programEnded({ ...base, rxCode: null }, now)).toBe(false);
     expect(programEnded({ ...base, role: 'clinician' }, now)).toBe(false);
     expect(programEnded(null, now)).toBe(false);
+  });
+});
+
+describe('historique modifié', () => {
+  const noon = (d: number): number => new Date(2026, 10, d, 12).getTime();
+  it('séance déplacée : la date de chaque exercice suit (progression, « dernière fois »)', () => {
+    const s = { id: 's', date: noon(10), items: [{ id: 'squat', ts: noon(10) + 5000, difficulty: 2, sets: [] }] };
+    const moved = L.editSession(s, { day: '2026-11-08' });
+    expect(L.editSession(s, { day: '2026-11-10' }).items[0]!.ts).toBe(noon(10) + 5000);
+    expect(moved.items[0]!.ts).toBe(noon(8));
+    expect(P.priorItems([moved], 'squat', '2026-11-10')).toHaveLength(1);
+  });
+  it('deux mesures déplacées au même jour gardent des identifiants distincts', () => {
+    let log = [
+      { ts: noon(1), side: 'L' },
+      { ts: noon(2), side: 'R' },
+    ];
+    for (const r of [...log]) log = L.patchByTs(log, r.ts, { ts: L.moveTs(log, r.ts, '2026-11-05') });
+    expect(new Set(log.map((r) => r.ts)).size).toBe(2);
+    expect(log.every((r) => P.todayKey(r.ts) === '2026-11-05')).toBe(true);
+    expect(L.removeByTs(log, log[0]!.ts)).toEqual([log[1]]);
+    expect(L.moveTs(log, noon(9) + 7, '2026-11-09')).toBe(noon(9) + 7);
+  });
+  it('séance ajoutée à la main : les secondes de maintien sont enregistrées', () => {
+    const s = L.makeManualSession({ day: '2026-11-10', items: [{ id: 'plank', sets: 2, hold: 30 }], now: noon(12) });
+    expect(s.items[0]!.sets).toEqual(Array(2).fill({ mode: 'hold', holdSec: 30, reps: 0, full: 0, manual: true }));
   });
 });

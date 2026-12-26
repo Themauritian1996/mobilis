@@ -17,6 +17,7 @@ import * as P from '../../domains/rehab/program.ts';
 import type { JournalEntry, PatientData, Profile } from '../../domains/rehab/types.ts';
 import { EXERCISES as RAW_EXERCISES } from '../../../www/js/data/exercises.js';
 import {
+  fullSummary,
   go as stateGo,
   profile as legacyProfile,
   sessions as stateSessions,
@@ -123,6 +124,34 @@ async function makePdf(
   const blob = await renderPdf(data, pdfLang(getLang()));
   return { data, blob };
 }
+/**
+ * Résumé envoyé au clinicien avec le rapport. `pushProgress` REMPLACE le document partagé : il doit donc contenir tout le
+ * résumé habituel (amplitudes comprises), pas seulement les séances, sinon les amplitudes disparaissent de la fiche.
+ */
+export async function reportShareSummary(
+  p: Profile,
+  sess: Parameters<typeof fullSummary>[1],
+): Promise<Record<string, unknown>> {
+  return { ...(await fullSummary(p as unknown as Parameters<typeof fullSummary>[0], sess)), ...summaryPart(p) };
+}
+/** Attente maximale de la confirmation du serveur pour un rapport envoyé à la demande du patient. */
+const REPORT_WAIT_MS = 12_000;
+/**
+ * Envoie le dernier rapport rempli au clinicien du programme. `true` : reçu, et mémorisé pour rester sur la fiche aux
+ * synchronisations suivantes ; `false` : pas reçu ; `null` : impossible sans compte ou sans programme.
+ */
+export async function sendReport(): Promise<boolean | null> {
+  const store = await import('../../../www/js/store.js');
+  const p = profile();
+  if (!store.isCloud() || !p?.rxCode) return null;
+  const code = p.rxCode;
+  const epoch = store.currentShareEpoch();
+  const summary = await reportShareSummary(p, stateSessions());
+  if (!(await store.pushProgress(code, summary, { waitMs: REPORT_WAIT_MS, report: true }))) return false;
+  if (store.currentShareEpoch() !== epoch) return false; // partage retiré pendant l'envoi : le rapport l'est aussi
+  if (profile()?.rxCode === code) await updateProfile({ reportShared: { code, part: summaryPart(p) } });
+  return true;
+}
 async function shareResult(blob: Blob, name: string): Promise<string> {
   const how = await sharePdf(blob, name, { title: t('rp_shareTitle') });
   if (how === 'download') toast(t('rp_downloaded'));
@@ -152,6 +181,7 @@ export function viewPatientReport($app: RootLike): void {
   };
   let busy = false,
     done: { blob: Blob; name: string } | null = null;
+  let sending: 'idle' | 'busy' | 'ok' | 'fail' = 'idle';
   const progIds = ((): string[] => {
     try {
       return P.exerciseIds(prof);
@@ -164,6 +194,12 @@ export function viewPatientReport($app: RootLike): void {
   const seg = (name: string, vals: number[], cur: number | null, label: (v: number) => string): string =>
     `<div class="rp-seg" role="radiogroup" aria-label="${esc(name)}">${vals.map((v) => `<button type="button" role="radio" aria-checked="${cur === v}" class="${cur === v ? 'on' : ''}" data-rp-${name}="${v}">${label(v)}</button>`).join('')}</div>`;
 
+  /** Envoi au clinicien : « envoyé » seulement quand le serveur a confirmé ; sinon échec affiché et nouvel essai. */
+  const sendStatus = (): string =>
+    sending === 'idle'
+      ? ''
+      : `<p class="small ${sending === 'fail' ? 'neg' : ''}" data-rp-sent="${sending}" ${sending === 'fail' ? 'role="alert"' : ''} style="margin:0 0 12px">${esc(t(sending === 'ok' ? 'rp_sentOk' : sending === 'fail' ? 'rp_sendFail' : 'rp_sending'))}</p>${sending === 'fail' ? `<button class="btn soft" data-rp-resend style="margin-bottom:12px">${icon('share', 18)} ${esc(t('retry'))}</button>` : ''}`;
+
   function draw(): void {
     root.innerHTML = `<section class="screen rp-screen"><div class="topbar"><button class="icon-btn" data-go="#/progress" aria-label="${esc(t('back'))}">${icon('back', 20)}</button><h1>${esc(t('rp_title'))}</h1></div>
       <p class="muted small">${esc(t('rp_intro'))}</p>
@@ -172,7 +208,7 @@ export function viewPatientReport($app: RootLike): void {
       ${
         done
           ? `<div class="card rp-done" role="status"><b>${icon('check', 18)} ${esc(t('rp_done'))}</b><p class="small muted" style="margin:6px 0 12px">${esc(t('rp_doneD'))}</p>
-        <div class="row wrap"><button class="btn" data-rp-again>${icon('share', 18)} ${esc(t('rp_shareAgain'))}</button><button class="btn ghost" data-go="#/home">${esc(t('done'))}</button></div></div>`
+        ${sendStatus()}<div class="row wrap"><button class="btn" data-rp-again>${icon('share', 18)} ${esc(t('rp_shareAgain'))}</button><button class="btn ghost" data-go="#/home">${esc(t('done'))}</button></div></div>`
           : `
       <h2>${esc(t('rp_global'))}</h2>${seg('g', GLOBAL, f.global, (v) => esc(t('rp_g' + (v < 0 ? 'm' + -v : v))))}
       <h2>${esc(t('rp_painNow'))}</h2><p class="small muted" style="margin:-4px 0 8px">${esc(t('rp_painD'))}</p>
@@ -244,6 +280,8 @@ export function viewPatientReport($app: RootLike): void {
       again = root.querySelector<HTMLElement>('[data-rp-again]');
     if (mk) mk.onclick = () => void run(true);
     if (ad) ad.onclick = () => void run(false);
+    const rs = root.querySelector<HTMLElement>('[data-rp-resend]');
+    if (rs) rs.onclick = () => void sendToClinician();
     if (again) again.onclick = () => void (done && shareResult(done.blob, done.name));
   }
 
@@ -274,11 +312,11 @@ export function viewPatientReport($app: RootLike): void {
         } catch {
           /* badges facultatifs */
         }
-        if (f.sendClin) sendToClinician().catch(() => undefined);
       }
       done = { blob, name };
       busy = false;
-      draw();
+      if (withForm && f.sendClin) void sendToClinician();
+      else draw();
       await shareResult(blob, name);
     } catch (e) {
       console.warn('rapport', e);
@@ -288,17 +326,17 @@ export function viewPatientReport($app: RootLike): void {
     }
   }
   async function sendToClinician(): Promise<void> {
-    const store = await import('../../services/db/store.ts');
-    const p = profile();
-    if (!store.isCloud() || !p?.rxCode) {
-      toast(t('shareNeedsAccount'));
-      return;
-    }
-    await store.pushProgress(p.rxCode, {
-      ...P.progressSummary(p, stateSessions() as unknown as PatientData['sessions']),
-      ...summaryPart(p),
+    sending = 'busy';
+    draw();
+    const ok = await sendReport().catch((e: unknown) => {
+      console.warn('rapport non envoyé', e);
+      return false;
     });
-    toast(t('rp_sentOk'));
+    sending = ok === null ? 'idle' : ok ? 'ok' : 'fail';
+    if (ok === null) toast(t('shareNeedsAccount'));
+    if (root.querySelector('[data-rp-sent]'))
+      draw(); // l'écran est toujours affiché
+    else if (ok !== null) toast(t(ok ? 'rp_sentOk' : 'rp_sendFail'), 4000);
   }
   draw();
 }

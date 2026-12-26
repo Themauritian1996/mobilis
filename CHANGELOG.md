@@ -4,6 +4,30 @@ Toutes les modifications notables de Mobilis sont consignées dans ce fichier.
 
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et le versionnement suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.1.0] — 2026-12-24
+
+### Corrigé — données et suivi
+- Hors ligne : l'écran ne reste plus bloqué à l'enregistrement ; séances, journal et niveaux saisis sans réseau sont gardés et envoyés au retour du réseau, y compris ceux faits avec la 2.0.
+- Changement de compte : les données de deux comptes ne peuvent plus se mélanger. Un réglage retiré ne revient plus.
+- Progression : une seule hausse ou baisse par jour et par exercice ; niveau maximal du clinicien toujours respecté ; une seule phase par semaine.
+- Mise à jour du programme par le clinicien : seul ce qu'il a changé est remplacé, la progression du patient est gardée ailleurs.
+- Exercice interrompu puis repris : les séries déjà faites sont conservées. Limite de douleur post-opératoire appliquée partout.
+- Semaines, assiduité, moyennes et rappels exacts (doublons, minuit, changement d'heure).
+- Douleur et difficulté ne sont plus préremplies : le patient choisit.
+
+### Corrigé — évaluations et rapports
+- Rapport et amplitudes envoyés au clinicien ne sont plus effacés par la synchronisation ; « Envoyé » s'affiche seulement si l'envoi a réussi.
+- Une même mesure ne remplit plus « Avant » et « Après » ; mesures du soir ou en retard rattachées à la bonne échéance ; questionnaires « à J+n » demandés à la date prévue ; double appui sans effet.
+- Comparaison de marche : « données insuffisantes » n'est plus affiché comme une amélioration ; nombre de cycles mémorisé par patient.
+- PDF, rapport texte et exports : périodes, dates locales, unités, côté travaillé, DMCI.
+
+### Ajouté
+- Sauvegarde complète : réglages et dossiers cliniques inclus.
+- Historique : difficulté modifiable, valeurs hors limites signalées, côté affiché.
+- Recherche, plans de traitement et aides techniques en six langues.
+- Hébergement par lien avec un dépôt privé (`docs/hebergement-prive.md`) : APK servi par le site, transfert des données depuis l'ancienne adresse, mode hors ligne réparé sur Cloudflare, signature stable de l'APK.
+- CI : règles Firestore et tests de bout en bout (vrais modèles de vision) sur chaque pull request.
+
 ## [2.0.3] — 2026-11-29
 
 ### Corrigé (à partir des vidéos réelles du physiatre, rejouées image par image)

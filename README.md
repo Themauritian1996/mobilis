@@ -8,10 +8,10 @@ Application web + APK Android qui filme le patient pendant ses exercices, analys
 
 | Quoi | Où |
 |---|---|
-| Site web | https://themauritian1996.github.io/mobilis/ (GitHub Pages, publié à chaque envoi sur `main`) |
-| APK Android | onglet **Actions → APK Android → dernière exécution → Artifacts** (ou une Release `v*`) |
+| Site web | https://mobilis-96a.pages.dev (Cloudflare Pages, publié à chaque fusion dans `main`) |
+| APK Android | https://mobilis-96a.pages.dev/Mobilis.apk (dernière Release `v*`) — voir `docs/hebergement-prive.md` |
 | Comptes et données | Firebase `mobilis-6828b` : Google + courriel, Firestore à Montréal, règles « chaque patient voit seulement ses données » |
-| Coach Gemini | clé personnelle entrée dans **Profil → Coach IA** (GitHub Pages n'a pas de serveur). Pour une clé cachée côté serveur, voir l'option Cloudflare plus bas. |
+| Coach Gemini | clé personnelle entrée dans **Profil → Coach IA**, ou accès partagé par le clinicien avec le relais (`docs/ai-proxy.md`) |
 
 ## Nouveautés 1.10
 
@@ -137,8 +137,8 @@ tests/                  ← test du compteur (le bonhomme du schéma « fait » 
 
 1. dash.cloudflare.com → **Workers & Pages → Create → Pages → Connect to Git** → choisis le dépôt.
 2. Réglages de build :
-   - Build command : `bash scripts/fetch-model.sh`
-   - Build output directory : `www`
+   - Build command : `bash scripts/fetch-model.sh && npm run build`
+   - Build output directory : `dist`
 3. **Settings → Variables and secrets** : ajoute `GEMINI_API_KEY` (clé de aistudio.google.com, type *Secret*). Facultatif : `GEMINI_MODEL` (défaut `gemini-flash-latest`), `GEMINI_TTS_MODEL`.
 4. Redéploie. Ton site est à `https://<nom>.pages.dev`.
 

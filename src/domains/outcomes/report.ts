@@ -3,6 +3,8 @@
 // dataFromSummary, summaryPart, rxExtrasReport. L'affichage est dans src/ui/views/report.ts ; le PDF dans report-pdf.ts.
 import type { Localized } from '../../core/i18n/engine.ts';
 import * as P from '../rehab/program.ts';
+import { dayAfter } from './rom.ts';
+import { workedSide } from './follow-up.ts';
 import type { JournalEntry, Profile, Session } from '../rehab/types.ts';
 import {
   EXERCISES,
@@ -42,7 +44,7 @@ export function reportDue(p: Profile | null | undefined, now: number = Date.now(
   if (!(every > 0)) return false;
   const base = lastReportTs(p) ?? startOf(p);
   if (!base) return false;
-  return now >= base + every * 7 * DAY;
+  return now >= dayAfter(base, every * 7);
 }
 /** Période couverte par le prochain rapport : depuis le dernier rapport (sinon depuis le début) jusqu'à maintenant. */
 export function reportPeriod(
@@ -50,8 +52,12 @@ export function reportPeriod(
   sess: readonly Session[] = [],
   now: number = Date.now(),
 ): { from: number; to: number } {
-  const first = sess.length ? Math.min(...sess.map((s) => s.date)) : null;
-  const from = lastReportTs(p) ?? (startOf(p) || first || now - 28 * DAY);
+  // Séances saisies après coup, datées d'avant l'inscription : comptées, sauf celles d'un programme précédent.
+  const since = p?.startDate ? dayKey(p.startDate) : '';
+  const mine = sess.filter((s) => dayKey(s.date) >= since).map((s) => s.date);
+  const first = mine.length ? Math.min(...mine) : null;
+  const base = startOf(p);
+  const from = lastReportTs(p) ?? (base && first ? Math.min(base, first) : base || first || now - 28 * DAY);
   return { from: Math.min(from, now), to: now };
 }
 
@@ -129,8 +135,10 @@ export function buildReportData(
     today = dayKey(now);
   let planned = 0,
     hit = 0;
-  for (let d = new Date(from); ; d = new Date(d.getTime() + DAY)) {
-    const k = dayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12).getTime());
+  // Jours de calendrier (midi local) : ajouter 24 h saute ou répète un jour aux changements d'heure.
+  const day0 = new Date(from);
+  for (let n = 0; ; n++) {
+    const k = dayKey(new Date(day0.getFullYear(), day0.getMonth(), day0.getDate() + n, 12).getTime());
     if (k > toK) break;
     if (k >= fromK && P.isPlannedDay(prof, k)) {
       if (doneDays.has(k)) {
@@ -187,6 +195,7 @@ export function buildReportData(
       return {
         id,
         name: nameOfEx(id),
+        side: workedSide(its),
         level,
         levelStart: its.length ? (firstIt?.level ?? null) : null,
         sessions: its.length,
@@ -269,6 +278,7 @@ export function buildReportData(
       return {
         id: i.id,
         name: nameOfEx(i.id),
+        side: workedSide([i]),
         sets: sets.length,
         reps: sum('reps'),
         full: sum('full'),
@@ -462,7 +472,8 @@ export function dataFromSummary(
     last: p.last,
     delta: p.delta,
     improvement: p.improvement,
-    mcid: p.mcidReached ? true : null,
+    // Le résumé ne porte pas la DMCI : elle vient du catalogue (« Non » ≠ « – », sans DMCI connue).
+    mcid: p.mcidReached || !!instrumentDef(p.id)?.mcid || null,
     mcidReached: !!p.mcidReached,
     higherIsBetter: p.higherIsBetter,
     range: p.range,

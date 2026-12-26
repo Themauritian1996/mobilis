@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { GaitView } from '../../../domains/gait/index.ts';
 import { generateGait, variantParams } from '../../../domains/gait/testing/synthetic.ts';
 import { STUDY_CONDITION_KEY, type MeasureDefinition, type PatientId } from '../../../core/types/clinical.ts';
+import { gaitCaptureHref } from '../../../domains/research/measures.ts';
 import { analyzeCapture, type ViewRecording } from './analysis.ts';
 import { buildAssessmentDoc, defaultsFromPatient, parseCaptureArgs, validateForm } from './model.ts';
 
@@ -19,6 +20,16 @@ describe('contexte de suivi dans l’URL', () => {
       patientId: 'p1',
       baselineId: 'base1',
       study: { studyId: 's1', timepointId: 'w2' },
+    });
+  });
+});
+
+describe('suivi d’où part la capture', () => {
+  it('le lien de l’échéance transmet le suivi à la capture', () => {
+    const href = gaitCaptureHref('p1', { timepointId: 'w2', followUpId: 'fu1' });
+    expect(parseCaptureArgs(href.slice('#/marche/'.length), undefined)).toEqual({
+      patientId: 'p1',
+      study: { timepointId: 'w2', followUpId: 'fu1' },
     });
   });
 });

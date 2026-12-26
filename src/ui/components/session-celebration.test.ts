@@ -35,7 +35,7 @@ describe('session-celebration', () => {
     expect(model.trend).toBe('both-up');
     expect(model.painDelta).toBe(-1.5);
     expect(model.qualityDelta).toBe(14);
-    expect(model.highlights.some((h) => h.includes('1.5'))).toBe(true);
+    expect(model.highlights.some((h) => h.includes('1,5'))).toBe(true);
     expect(model.highlights.some((h) => h.includes('+14%'))).toBe(true);
   });
 

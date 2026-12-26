@@ -168,6 +168,8 @@ export interface ManualItem {
   level?: number | null | undefined;
   sets?: number | undefined;
   reps?: number | undefined;
+  /** Exercice de maintien : secondes par série. */
+  hold?: number | undefined;
   pain?: number | null | undefined;
   note?: string | undefined;
 }
@@ -196,11 +198,11 @@ export function makeManualSession({
       note: i.note || '',
       change: 0,
       manual: true,
-      sets: Array.from({ length: Math.max(1, i.sets || 1) }, () => ({
-        reps: i.reps ?? 0,
-        full: i.reps ?? 0,
-        manual: true,
-      })),
+      sets: Array.from({ length: Math.max(1, i.sets || 1) }, () =>
+        i.hold
+          ? { mode: 'hold', holdSec: i.hold, reps: 0, full: 0, manual: true }
+          : { reps: i.reps ?? 0, full: i.reps ?? 0, manual: true },
+      ),
     })),
   };
 }
@@ -233,10 +235,12 @@ export function editSession(
   } = {},
 ): Session {
   const out: Session = { ...s };
+  let moved: number | null = null; // la progression et les graphiques lisent la date de chaque exercice : elle suit la séance
   if (day) {
     const cur = P.todayKey(s.date);
     if (day !== cur) {
       out.date = dayStart(day);
+      moved = out.date;
     }
   }
   out.items = (s.items || [])
@@ -244,13 +248,14 @@ export function editSession(
     .filter(({ k }) => !remove.includes(k))
     .map(({ it, k }): SessionItem => {
       const e = items[k];
+      const base = moved === null ? it : { ...it, ts: moved };
       return e
         ? {
-            ...it,
+            ...base,
             ...(e.pain !== undefined ? { pain: e.pain } : {}),
             ...(e.note !== undefined ? { note: e.note } : {}),
           }
-        : it;
+        : base;
     });
   return out;
 }
@@ -259,6 +264,17 @@ export const removeById = <T extends { id?: unknown }>(list: readonly T[] | null
 /** Entrée de journal / mesure / questionnaire : suppression ou modification par `ts`. */
 export const removeByTs = <T extends { ts?: unknown }>(list: readonly T[] | null | undefined, ts: unknown): T[] =>
   Array.isArray(list) ? list.filter((x) => x.ts !== ts) : [];
+/**
+ * Nouvelle date d'une mesure : heure gardée si le jour ne change pas, sinon midi du nouveau jour. `ts` sert d'identifiant :
+ * jamais celui d'une autre entrée (sinon modifier ou supprimer l'une toucherait aussi l'autre).
+ */
+export function moveTs(list: readonly { ts?: unknown }[] | null | undefined, ts: number, day: string): number {
+  if (P.todayKey(ts) === day) return ts;
+  const used = new Set((list || []).map((x) => x.ts));
+  let to = dayStart(day);
+  while (used.has(to)) to++;
+  return to;
+}
 export const patchByTs = <T extends { ts?: unknown }>(
   list: readonly T[] | null | undefined,
   ts: unknown,

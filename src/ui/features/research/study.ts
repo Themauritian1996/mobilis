@@ -25,7 +25,7 @@ import { getLang } from '../../../../www/js/i18n.js';
 import { saveFile } from '../../components/files.ts';
 import { icon } from '../../components/icons.ts';
 import { toast } from '../../components/toast.ts';
-import { banner, ctx, db, digitsFor, ensureCss, errMsg, esc, fmtNum, t, topbar } from './shared.ts';
+import { banner, ctx, db, digitsFor, ensureCss, errMsg, esc, fmtNum, t, topbar, tx, unitText } from './shared.ts';
 
 const COLORS = ['#2747d4', '#e07a2e', '#16a36b', '#9b4dca', '#c22f29', '#5b6b7f'];
 
@@ -61,7 +61,7 @@ export function overlaySvg(series: { label: string; color: string; mean: readonl
   const B = 22;
   const x = (k: number): number => L + (k / 100) * (W - L - 8);
   const y = (v: number): number => 8 + (1 - (v - lo) / (hi - lo)) * (H - B - 8);
-  let s = `<svg class="rs-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(series.map((x) => x.label).join(', '))} (${esc(unit)})">`;
+  let s = `<svg class="rs-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(series.map((x) => x.label).join(', '))} (${esc(unitText(unit))})">`;
   for (const v of [lo, (lo + hi) / 2, hi])
     s += `<line class="ax" x1="${L}" x2="${W - 8}" y1="${y(v)}" y2="${y(v)}"/><text x="2" y="${y(v) + 3}">${fmtNum(v, 0)}</text>`;
   for (const k of [0, 25, 50, 75, 100]) s += `<text x="${x(k)}" y="${H - 6}" text-anchor="middle">${k}</text>`;
@@ -97,7 +97,7 @@ function meanSvg(cells: readonly CellSummary[], tps: readonly Timepoint[], unit:
   let s = `<svg class="rs-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t('rs_meanSd'))}">`;
   for (const v of [lo, hi])
     s += `<line class="ax" x1="${L}" x2="${W - 8}" y1="${y(v)}" y2="${y(v)}"/><text x="2" y="${y(v) + 3}">${fmtNum(v, d)}</text>`;
-  tps.forEach((tp, i) => (s += `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${esc(tp.label)}</text>`));
+  tps.forEach((tp, i) => (s += `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${esc(tx(tp.label))}</text>`));
   s += `<polyline points="${pts.map((p) => `${x(p.i)},${y(p.c.mean!)}`).join(' ')}" fill="none" stroke="var(--brand)" stroke-width="2"/>`;
   for (const p of pts) {
     const sd = p.c.sd ?? 0;
@@ -117,7 +117,7 @@ function patientTable(
   if (!rows.length) return `<p class="small muted">${esc(t('rs_noData'))}</p>`;
   const keys = [...new Map(rows.map((o) => [`${o.patientId}|${o.condition}`, o])).values()];
   const d = digitsFor(rows[0]!.unit);
-  const head = `<tr><th scope="col">${esc(t('rs_patient'))}</th>${tps.map((tp) => `<th scope="col">${esc(tp.label)}</th>`).join('')}</tr>`;
+  const head = `<tr><th scope="col">${esc(t('rs_patient'))}</th>${tps.map((tp) => `<th scope="col">${esc(tx(tp.label))}</th>`).join('')}</tr>`;
   const body = keys
     .map((k) => {
       const cells = tps
@@ -142,21 +142,21 @@ function patientTable(
         })
         .join('');
       const who = anon ? k.researchId : `${k.researchId} · ${k.displayName}`;
-      return `<tr><th scope="row">${esc(who)}${k.condition ? `<br><small class="muted">${esc(k.condition)}</small>` : ''}</th>${cells}</tr>`;
+      return `<tr><th scope="row">${esc(who)}${k.condition ? `<br><small class="muted">${esc(tx(k.condition))}</small>` : ''}</th>${cells}</tr>`;
     })
     .join('');
   return `<div class="rs-tablewrap"><table class="rs-table">${head}${body}</table></div>`;
 }
 
 function summaryTable(cells: readonly CellSummary[], tps: readonly Timepoint[]): string {
-  const label = new Map(tps.map((x) => [x.id, x.label]));
+  const label = new Map(tps.map((x) => [x.id, tx(x.label)]));
   return `<div class="rs-tablewrap"><table class="rs-table"><tr><th scope="col"></th><th scope="col">n</th><th scope="col">${esc(t('rs_meanSd'))}</th><th scope="col">${esc(t('rs_delta'))}</th><th scope="col">${esc(t('rs_threshold'))}</th></tr>${cells
     .map((c) => {
       const d = digitsFor(c.unit);
       const thr = c.threshold
-        ? `${esc(t('rs_thr_' + c.threshold.kind))} ${fmtNum(c.threshold.value, 2)} ${esc(c.threshold.unit)}${c.threshold.status === 'to_verify' ? ` <span class="chip sm warn">${esc(t('rs_toVerify'))}</span>` : ''}${c.nPaired && c.nBeyondThreshold !== null ? `<br><small>${esc(t('rs_beyond', { a: c.nBeyondThreshold, b: c.nPaired }))}</small>` : ''}`
+        ? `${esc(t('rs_thr_' + c.threshold.kind))} ${fmtNum(c.threshold.value, 2)} ${esc(unitText(c.threshold.unit))}${c.threshold.status === 'to_verify' ? ` <span class="chip sm warn">${esc(t('rs_toVerify'))}</span>` : ''}${c.nPaired && c.nBeyondThreshold !== null ? `<br><small>${esc(t('rs_beyond', { a: c.nBeyondThreshold, b: c.nPaired }))}</small>` : ''}`
         : '–';
-      return `<tr><th scope="row">${esc(label.get(c.timepointId) ?? c.timepointId)}${c.condition ? `<br><small class="muted">${esc(c.condition)}</small>` : ''}</th><td class="tnum">${c.n}</td><td class="tnum">${c.mean === null ? '–' : `${fmtNum(c.mean, d)}${c.sd !== null ? ` ± ${fmtNum(c.sd, d)}` : ''} ${esc(c.unit)}`}</td><td class="tnum">${c.deltaMean === null ? '–' : `${c.deltaMean > 0 ? '+' : ''}${fmtNum(c.deltaMean, d)}${c.deltaSd !== null ? ` ± ${fmtNum(c.deltaSd, d)}` : ''}`}</td><td class="small">${thr}</td></tr>`;
+      return `<tr><th scope="row">${esc(label.get(c.timepointId) ?? c.timepointId)}${c.condition ? `<br><small class="muted">${esc(tx(c.condition))}</small>` : ''}</th><td class="tnum">${c.n}</td><td class="tnum">${c.mean === null ? '–' : `${fmtNum(c.mean, d)}${c.sd !== null ? ` ± ${fmtNum(c.sd, d)}` : ''} ${esc(unitText(c.unit))}`}</td><td class="tnum">${c.deltaMean === null ? '–' : `${c.deltaMean > 0 ? '+' : ''}${fmtNum(c.deltaMean, d)}${c.deltaSd !== null ? ` ± ${fmtNum(c.deltaSd, d)}` : ''}`}</td><td class="small">${thr}</td></tr>`;
     })
     .join('')}</table></div>`;
 }
@@ -192,15 +192,15 @@ export async function viewStudy(root: HTMLElement, studyId: string | undefined):
       if (m.kind === 'gait_curve') {
         const cs = curves.filter((c) => c.measureId === m.id);
         const series = cs.map((c, i) => ({
-          label: `${study.timepoints.find((x) => x.id === c.timepointId)?.label ?? c.timepointId}${c.condition ? ` (${c.condition})` : ''} · n=${c.n}`,
+          label: `${tx(study.timepoints.find((x) => x.id === c.timepointId)?.label ?? c.timepointId)}${c.condition ? ` (${tx(c.condition)})` : ''} · n=${c.n}`,
           color: COLORS[i % COLORS.length]!,
           mean: c.mean,
         }));
-        return `<article class="card rs-sec"><h3>${esc(m.label)}</h3>${series.length ? `${overlaySvg(series, cs[0]!.unit)}<div class="rs-legend">${series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join('')}</div><p class="small muted">${esc(t('rs_cyclePct'))}</p>` : `<p class="small muted">${esc(t('rs_noData'))}</p>`}</article>`;
+        return `<article class="card rs-sec"><h3>${esc(tx(m.label))}</h3>${series.length ? `${overlaySvg(series, cs[0]!.unit)}<div class="rs-legend">${series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join('')}</div><p class="small muted">${esc(t('rs_cyclePct'))}</p>` : `<p class="small muted">${esc(t('rs_noData'))}</p>`}</article>`;
       }
       const cells = summary.filter((c) => c.measureId === m.id);
       const est = m.kind === 'custom_angle' || data.observations.some((o) => o.measureId === m.id && o.estimate);
-      return `<article class="card rs-sec"><h3>${esc(m.label)}${est ? ` <span class="chip sm warn">${esc(t('rs_estimate'))}</span>` : ''}</h3>
+      return `<article class="card rs-sec"><h3>${esc(tx(m.label))}${est ? ` <span class="chip sm warn">${esc(t('rs_estimate'))}</span>` : ''}</h3>
         ${meanSvg(
           cells.filter((c) => c.condition === (cells[0]?.condition ?? '')),
           study.timepoints,
@@ -210,8 +210,8 @@ export async function viewStudy(root: HTMLElement, studyId: string | undefined):
         <details><summary class="small">${esc(t('rs_table'))}</summary>${patientTable(m, study.timepoints, data.observations, anonView, deltas)}</details></article>`;
     })
     .join('');
-  root.innerHTML = `<section class="screen rs">${topbar(study.name, '#/recherche')}${banner()}
-    <p class="small muted">${esc(t('rs_nPatients', { n: study.patientIds.length }))} · ${study.timepoints.map((x) => esc(x.label)).join(' → ')}</p>
+  root.innerHTML = `<section class="screen rs">${topbar(tx(study.name), '#/recherche')}${banner()}
+    <p class="small muted">${esc(t('rs_nPatients', { n: study.patientIds.length }))} · ${study.timepoints.map((x) => esc(tx(x.label))).join(' → ')}</p>
     <div class="row wrap"><button class="btn sm ghost" data-go="#/recherche/edit/${esc(study.id)}">${esc(t('rs_edit'))}</button></div>
     <div aria-live="polite">${sections}</div>
     <p class="small muted">${esc(t('rs_thrNote'))}</p>

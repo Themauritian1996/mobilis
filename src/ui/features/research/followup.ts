@@ -48,6 +48,7 @@ import {
   t,
   today,
   topbar,
+  tx,
   uid,
 } from './shared.ts';
 
@@ -59,6 +60,10 @@ const IV_TYPES: readonly Intervention['type'][] = [
   'orthosis',
   'other',
 ];
+
+const DETAIL_KEYS: Readonly<Record<string, string>> = { site: 'rs_ivSite', dose: 'rs_ivDose', note: 'rs_ivNote' };
+/** Libellé d'un champ libre d'intervention (la clé enregistrée ne change pas). */
+const detailLabel = (k: string): string => (DETAIL_KEYS[k] ? t(DETAIL_KEYS[k]) : k);
 
 function logsOfProfile(): { promLog: PromLogRow[]; romLog: RomLogRow[] } {
   const p = (profile() ?? {}) as { promLog?: unknown; romLog?: unknown };
@@ -126,12 +131,16 @@ function itemHtml(
       : it.daysUntil < 0
         ? t('rs_daysAgo', { n: -it.daysUntil })
         : '';
-  const head = `<div class="row between"><div><b>${esc(it.timepoint.label)}</b> ${statusChip(it.status)}<br><small class="muted">${esc(t('rs_dueOn', { date: fmtDate(it.dueDate), from: fmtDate(it.windowStart), to: fmtDate(it.windowEnd) }))}${when ? ` · ${esc(when)}` : ''}</small></div><small class="muted tnum">${esc(t('rs_measuresDone', { a: it.doneMeasureIds.length, b: fu.measures.length }))}</small></div>`;
+  const head = `<div class="row between"><div><b>${esc(tx(it.timepoint.label))}</b> ${statusChip(it.status)}<br><small class="muted">${esc(t('rs_dueOn', { date: fmtDate(it.dueDate), from: fmtDate(it.windowStart), to: fmtDate(it.windowEnd) }))}${when ? ` · ${esc(when)}` : ''}</small></div><small class="muted tnum">${esc(t('rs_measuresDone', { a: it.doneMeasureIds.length, b: fu.measures.length }))}</small></div>`;
   const actionable = it.status !== 'upcoming' || clin;
   const rows = fu.measures
     .map((m) => {
       const done = it.doneMeasureIds.includes(m.id);
-      const href = measureHref(m, patientId, { studyId: fu.studyId, timepointId: it.timepoint.id });
+      const href = measureHref(m, patientId, {
+        studyId: fu.studyId,
+        timepointId: it.timepoint.id,
+        followUpId: fu.id,
+      });
       let act = '';
       if (!done && actionable) {
         if (isPainMeasure(m))
@@ -139,14 +148,14 @@ function itemHtml(
         else if (href)
           act = `<button class="btn sm ${clin ? 'ghost' : ''}" data-go="${esc(href)}"${isGaitMeasure(m) ? ` data-gait-tp="${esc(fu.id)}|${esc(it.timepoint.id)}"` : ''}>${esc(isGaitMeasure(m) ? t('rs_doGait') : t('rs_doMeasure'))}</button>`;
         if (clin && !isGaitMeasure(m) && !isPainMeasure(m))
-          act += `<span class="row rs-manual"><input class="input tnum" type="number" step="any" inputmode="decimal" placeholder="${esc(t('rs_valuePlaceholder'))}" aria-label="${esc(m.label)}" data-val="${esc(m.id)}"><button class="btn sm" data-enter="${esc(m.id)}" data-fu="${esc(fu.id)}" data-tp="${esc(it.timepoint.id)}">${esc(t('rs_enterValue'))}</button></span>`;
+          act += `<span class="row rs-manual"><input class="input tnum" type="number" step="any" inputmode="decimal" placeholder="${esc(t('rs_valuePlaceholder'))}" aria-label="${esc(tx(m.label))}" data-val="${esc(m.id)}"><button class="btn sm" data-enter="${esc(m.id)}" data-fu="${esc(fu.id)}" data-tp="${esc(it.timepoint.id)}">${esc(t('rs_enterValue'))}</button></span>`;
       }
-      return `<li class="rs-mrow${done ? ' done' : ''}"><div class="grow"><span>${done ? icon('check', 14) + ' ' : ''}<b>${esc(m.label)}</b></span>${clin ? `<br><small class="muted">${esc(describeMeasure(m))}</small>` : ''}</div>${act ? `<div class="rs-act">${act}</div>` : ''}</li>`;
+      return `<li class="rs-mrow${done ? ' done' : ''}"><div class="grow"><span>${done ? icon('check', 14) + ' ' : ''}<b>${esc(tx(m.label))}</b></span>${clin ? `<br><small class="muted">${esc(describeMeasure(m))}</small>` : ''}</div>${act ? `<div class="rs-act">${act}</div>` : ''}</li>`;
     })
     .join('');
   const cond =
     clin && conditions.length && it.status !== 'done'
-      ? `<label class="field rs-mt"><span>${esc(t('rs_condition'))}</span><select class="input" data-cond="${esc(fu.id)}|${esc(it.timepoint.id)}"><option value="">—</option>${conditions.map((c) => `<option>${esc(c)}</option>`).join('')}</select></label>`
+      ? `<label class="field rs-mt"><span>${esc(t('rs_condition'))}</span><select class="input" data-cond="${esc(fu.id)}|${esc(it.timepoint.id)}"><option value="">—</option>${conditions.map((c) => `<option value="${esc(c)}">${esc(tx(c))}</option>`).join('')}</select></label>`
       : '';
   return `<div class="rs-item rs-${it.status}">${head}<ul class="list-plain rs-ms">${rows}</ul>${cond}</div>`;
 }
@@ -173,9 +182,9 @@ function render(root: HTMLElement, data: PatientFollowUpData, clin: boolean): vo
           const anchor = iv ? `${t('rs_iv_' + iv.type)} · ${fmtDate(iv.date)}` : fmtDate(fu.anchorDate);
           const link =
             clin && gaitAssessments.length && fu.measures.some(isGaitMeasure)
-              ? `<div class="row wrap rs-mt"><select class="input grow" data-link="${esc(fu.id)}" aria-label="${esc(t('rs_linkGait'))}"><option value="">${esc(t('rs_linkGait'))}…</option>${gaitAssessments.map((a) => `<option value="${esc(a.id)}">${esc(fmtDate(a.performedAt))}</option>`).join('')}</select><select class="input" data-link-tp="${esc(fu.id)}" aria-label="${esc(t('rs_timepoints'))}">${fu.timepoints.map((tp) => `<option value="${esc(tp.id)}">${esc(tp.label)}</option>`).join('')}</select><button class="btn sm ghost" data-link-go="${esc(fu.id)}">${icon('check', 14)}</button></div>`
+              ? `<div class="row wrap rs-mt"><select class="input grow" data-link="${esc(fu.id)}" aria-label="${esc(t('rs_linkGait'))}"><option value="">${esc(t('rs_linkGait'))}…</option>${gaitAssessments.map((a) => `<option value="${esc(a.id)}">${esc(fmtDate(a.performedAt))}</option>`).join('')}</select><select class="input" data-link-tp="${esc(fu.id)}" aria-label="${esc(t('rs_timepoints'))}">${fu.timepoints.map((tp) => `<option value="${esc(tp.id)}">${esc(tx(tp.label))}</option>`).join('')}</select><button class="btn sm ghost" data-link-go="${esc(fu.id)}">${icon('check', 14)}</button></div>`
               : '';
-          return `<article class="card rs-fu"><header class="row between"><div><h3>${esc(anchor)}</h3><small class="muted">${esc(t(fu.setBy === 'patient' ? 'rs_setByPatient' : 'rs_setByClinician'))}${st ? ` · ${esc(t('rs_studyFollow', { name: st.name }))}` : ''}</small></div>${clin && st ? `<button class="btn sm ghost" data-go="#/etude/${esc(st.id)}">${icon('chart', 14)}</button>` : ''}</header>
+          return `<article class="card rs-fu"><header class="row between"><div><h3>${esc(anchor)}</h3><small class="muted">${esc(t(fu.setBy === 'patient' ? 'rs_setByPatient' : 'rs_setByClinician'))}${st ? ` · ${esc(t('rs_studyFollow', { name: tx(st.name) }))}` : ''}</small></div>${clin && st ? `<button class="btn sm ghost" data-go="#/etude/${esc(st.id)}">${icon('chart', 14)}</button>` : ''}</header>
             ${sched.map((it) => itemHtml(fu, it, clin, patientId, st?.conditions ?? [])).join('')}${link}
             ${!fu.studyId ? `<button class="btn sm ghost danger rs-mt" data-del-fu="${esc(fu.id)}">${esc(t('rs_deleteFollowUp'))}</button>` : ''}</article>`;
         })
@@ -190,7 +199,7 @@ function render(root: HTMLElement, data: PatientFollowUpData, clin: boolean): vo
               `<li><span class="rs-dot" aria-hidden="true"></span><div><b>${esc(t('rs_iv_' + i.type))}</b> · <span class="tnum">${esc(fmtDate(i.date))}</span>${
                 i.details
                   ? `<br><small class="muted">${Object.entries(i.details)
-                      .map(([k, v]) => `${esc(k)} : ${esc(v)}`)
+                      .map(([k, v]) => `${esc(detailLabel(k))} : ${esc(v)}`)
                       .join(' · ')}</small>`
                   : ''
               }</div></li>`,
@@ -219,6 +228,7 @@ function render(root: HTMLElement, data: PatientFollowUpData, clin: boolean): vo
           studyId: fu?.studyId,
           timepointId: tp,
           condition: sel.value || undefined,
+          followUpId: fu?.id,
         });
       });
     };

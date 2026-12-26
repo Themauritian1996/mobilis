@@ -101,7 +101,7 @@ try {
   await p.click('[data-t="close"]'); await sleep(200); await p.click('[data-q="save"]'); await sleep(900);
   const sum = await p.evaluate(() => document.querySelector('.sheet')?.innerText || '');
   ok(/summary|set/i.test(sum) && !/clean technique/i.test(sum), 'enregistrer : la série en cours est terminée et résumée (guidé : pas de « Clean technique »)');
-  await p.click('[data-s="finish"]'); await sleep(300); await p.click('[data-s="save"]'); await sleep(1200);
+  await p.click('[data-s="finish"]'); await sleep(300); await p.click('[data-pn="2"]'); await p.click('[data-df="3"]'); await p.click('[data-s="save"]'); await sleep(1200);
   const it = await items();
   ok(it.length === 1 && it[0].sets.length === 1 && it[0].sets[0].reps >= 1, 'exercice enregistré avec la série faite');
 

@@ -24,6 +24,8 @@ export interface AccountRecordsDeps {
   /** Adaptateur en ligne pour un compte connecté (null : compte local / Firebase désactivé). */
   readonly remoteFor: (u: RecordsUser) => RecordsRemote | null;
   readonly shareTarget: (u: RecordsUser) => Promise<ShareTarget | null | undefined>;
+  /** Module désactivé : le partage accordé est-il toujours voulu ? (voir `SyncedRecordsOptions.stillShares`) */
+  readonly stillShares?: (u: RecordsUser, t: ShareTarget) => Promise<boolean | undefined>;
   /** Clinicien : patients dont il a accepté la demande de transmission (création automatique limitée à eux). */
   readonly linkedPatients?: (u: RecordsUser) => Promise<ReadonlySet<string> | undefined>;
   /** Loi 25 : suppression en ligne complémentaire (demande de transmission), avant celle des dossiers. */
@@ -62,6 +64,7 @@ export function createAccountRecords(d: AccountRecordsDeps): AccountRecords {
       uid: u ? (u.local ? 'local' : u.uid) : 'anon',
       remote,
       ...(u && remote ? { shareTarget: () => d.shareTarget(u) } : {}),
+      ...(u && remote && d.stillShares ? { stillShares: (t: ShareTarget) => d.stillShares!(u, t) } : {}),
       ...(u && remote && d.linkedPatients ? { linkedPatients: () => d.linkedPatients!(u) } : {}),
       enabled: d.enabled,
       ...(d.now ? { now: d.now } : {}),

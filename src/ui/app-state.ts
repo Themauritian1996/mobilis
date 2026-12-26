@@ -104,7 +104,18 @@ export const journal = (): JournalEntry[] => (state.data?.journal || []) as Jour
 export const sessions = (): SessionRecord[] => (state.data?.sessions || []) as SessionRecord[];
 
 export function todaySession(create = false): SessionRecord | undefined {
-  const s = sessions().find((x) => P.todayKey(x.date) === P.todayKey());
+  const today = sessions().filter((x) => P.todayKey(x.date) === P.todayKey());
+  const s = today.find((x) => !x.manual) ?? today[0];
+  // Plusieurs séances aujourd'hui (deux appareils, saisie manuelle en plus) : tout ce qui est fait est « fait ».
+  // Pour enregistrer (`create`), une seule d'entre elles : rien n'est recopié de l'une à l'autre.
+  if (s && !create && today.length > 1) {
+    const items = new Map<string, SessionItem>();
+    for (const i of today.flatMap((x) => x.items)) {
+      const o = items.get(i.id);
+      if (!o || (o['partial'] && !i['partial'])) items.set(i.id, i);
+    }
+    return { ...s, items: [...items.values()] };
+  }
   if (s || !create) return s;
   return { id: 's' + Date.now(), date: Date.now(), items: [], checkin: null };
 }
@@ -118,6 +129,7 @@ export function nextExercise(): { id: string; [key: string]: unknown } | null {
 /** Enregistre un correctif du profil (champs libres : le stockage garde tout, un champ à null l'efface). */
 export async function updateProfile(patch: Record<string, unknown>): Promise<Profile> {
   const p = { ...profile(), ...patch } as Profile;
+  if (p['reportShared'] && (patch['shareProgress'] === false || !sharedReport(p))) p['reportShared'] = null;
   await store.saveProfile(p);
   state.data = await store.loadData();
   return p;
@@ -125,8 +137,34 @@ export async function updateProfile(patch: Record<string, unknown>): Promise<Pro
 // Partage automatique du suivi avec le clinicien (si le patient l'a accepté)
 export async function syncProgress(): Promise<void> {
   const p = profile();
-  if (!p?.rxCode || !p.shareProgress || !store.isCloud()) return;
-  await store.pushProgress(p.rxCode, await fullSummary(p, sessions()));
+  if (!p?.rxCode || !p.shareProgress || !store.isCloud()) {
+    store.dropPendingProgress();
+    return;
+  }
+  await store.pushProgress(p.rxCode, { ...(await fullSummary(p, sessions())), ...sharedReport(p) });
+}
+/** Résumé resté sur l'appareil faute de réseau : renvoyé au retour en ligne ou à la prochaine ouverture. */
+export async function resendProgress(): Promise<void> {
+  if (profile() && globalThis.navigator?.onLine !== false && store.progressPending()) await syncProgress();
+}
+try {
+  globalThis.addEventListener?.('online', () => void resendProgress());
+} catch {
+  /* pas de fenêtre (tests) */
+}
+
+/** Dernier rapport que le patient a choisi d'envoyer, tel quel, et le programme (donc le clinicien) destinataire. */
+export interface SharedReport {
+  code: string;
+  part: Record<string, unknown>;
+}
+/**
+ * Le résumé partagé remplace le précédent : le rapport envoyé y est remis tel quel, seulement pour le même programme.
+ * Un rapport rempli mais non envoyé n'y figure jamais. Oublié si le partage est retiré ou le programme changé.
+ */
+export function sharedReport(p: Profile): Record<string, unknown> | null {
+  const r = p['reportShared'] as SharedReport | null | undefined;
+  return r && p.rxCode && r.code === p.rxCode ? r.part : null;
 }
 // Résumé complet : progressSummary + amplitudes (logique pure de domains/outcomes/rom.ts)
 export async function fullSummary(p: Profile, sess: SessionRecord[]): Promise<Record<string, unknown>> {

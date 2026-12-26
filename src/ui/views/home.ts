@@ -1,7 +1,7 @@
 // Écran d'accueil (reprise de www/js/app.js) : séance du jour, indicateurs, « À faire », phase suivante, éducation.
 import { firebaseEnabled } from '../../../www/js/config.js';
 import { t, tp, locale } from '../../../www/js/i18n.js';
-import { trList } from '../components/l10n.ts';
+import { fmtNum, trList } from '../components/l10n.ts';
 import * as store from '../../../www/js/store.js';
 import * as P from '../../../www/js/program.js';
 import { programEnded } from '../../../www/js/longterm.js';
@@ -67,7 +67,7 @@ async function weeklyMaybe(): Promise<void> {
   const rv = P.weeklyReview(prof, sessions());
   if (rv.phase !== (prof.phase || 1)) {
     const up = rv.phase > (prof.phase || 1);
-    await patchProfile({ phase: rv.phase });
+    await patchProfile({ phase: rv.phase, phaseAt: Date.now() });
     toast(`${t('phase')} ${rv.phase} · ${t('phaseName' + rv.phase)}${up ? ' ↑' : ' ↓'}`, 3500);
     void syncProgress();
     render();
@@ -103,8 +103,8 @@ export function viewHome(): void {
   const done = new Set((s?.items || []).filter((i) => !i.partial).map((i) => i.id));
   const nDone = prog.filter((x) => done.has(x.id)).length;
   const pct = prog.length ? Math.round((nDone / prog.length) * 100) : 0;
-  const ws: { sessions?: number; pain?: number | null; quality?: number | null } =
-    P.weeklyStats(prof, sessions()).slice(-1)[0] || {};
+  // 7 derniers jours, comme le rapport et la fiche du clinicien (la semaine du programme peut commencer aujourd'hui)
+  const last7 = P.progressSummary(prof, sessions());
   const next = nextExercise();
   const today = P.todayKey();
   const todayJournal = journal().find((j) => j.day === today);
@@ -135,9 +135,9 @@ export function viewHome(): void {
     </div>
 
     <div class="list" style="margin-top:12px"><div class="kpis">
-      <div><b>${ws.sessions ?? 0}<small>/${P.plannedPerWeek(prof)}</small></b><span>${t('sessions')}</span></div>
-      <div><b>${!isNil(ws.pain) ? ws.pain.toFixed(1) : '–'}</b><span>${t('avgPain')}</span></div>
-      <div><b>${!isNil(ws.quality) ? Math.round(ws.quality * 100) + '%' : '–'}</b><span>${t('quality')}</span></div></div></div>
+      <div><b>${last7.sessions7}<small>/${last7.planned}</small></b><span>${t('sessions7')}</span></div>
+      <div><b>${!isNil(last7.pain7) ? fmtNum(last7.pain7, 1, 1) : '–'}</b><span>${t('avgPain')}</span></div>
+      <div><b>${!isNil(last7.quality7) ? last7.quality7 + '%' : '–'}</b><span>${t('quality')}</span></div></div></div>
     ${isPatientView && homeChipBadges(badgeProf) ? `<div class="row wrap" style="margin-top:12px;gap:8px">${homeChipBadges(badgeProf)}</div>` : ''}
     ${isPatientView ? iosInstallCardHtml() : ''}
 

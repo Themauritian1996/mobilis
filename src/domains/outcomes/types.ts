@@ -45,6 +45,7 @@ export interface ReportFields {
 
 export interface ReportExercise {
   id: string;
+  side?: 'L' | 'R' | 'both' | null | undefined;
   name: ReportName;
   level?: number | null | undefined;
   levelStart?: number | null | undefined;
@@ -86,6 +87,7 @@ export interface ReportProm {
 
 export interface ReportLogItem {
   id: string;
+  side?: 'L' | 'R' | 'both' | null | undefined;
   name: ReportName;
   sets: number;
   reps: number;

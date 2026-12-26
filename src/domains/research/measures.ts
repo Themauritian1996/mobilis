@@ -15,6 +15,7 @@
  * L'échelle de douleur (EVA/ENS 0–10) est encodée `kind: 'pain', metricId: 'pain_nrs'`. L'ancien encodage
  * `kind: 'prom', metricId: 'pain_nrs'` (études déjà enregistrées) reste lu partout via `isPainMeasure`.
  */
+import { TESTS } from '../outcomes/data/romtests.ts';
 import type { MeasureDefinition, Side } from '../../core/types/clinical.ts';
 import type { CustomAngleDefinition, PerryPhaseId } from '../gait/index.ts';
 
@@ -167,7 +168,7 @@ export function measureUnit(m: MeasureDefinition): string {
     case 'custom_angle':
       return '°';
     case 'rom':
-      return '°';
+      return TESTS[m.metricId ?? '']?.unit ?? '°'; // flexion lombaire : % (pas des degrés)
     case 'pain':
       return '/10';
     case 'prom':
@@ -180,7 +181,12 @@ export interface GaitCaptureContext {
   readonly studyId?: string | undefined;
   readonly timepointId?: string | undefined;
   readonly condition?: string | undefined;
+  /** Suivi d'où part la capture : la mesure lui est rattachée même faite hors fenêtre (en retard). */
+  readonly followUpId?: string | undefined;
 }
+
+/** Clé de `Assessment.conditions` portant le suivi d'où la capture de marche a été lancée. */
+export const FOLLOWUP_CONDITION_KEY = 'followUpId';
 
 /** Lien vers la capture de marche d'un patient, avec le contexte de suivi (étude, échéance, condition). */
 export function gaitCaptureHref(patientId: string, c: GaitCaptureContext = {}): string {
@@ -188,6 +194,7 @@ export function gaitCaptureHref(patientId: string, c: GaitCaptureContext = {}): 
   if (c.studyId) q.set('study', c.studyId);
   if (c.timepointId) q.set('tp', c.timepointId);
   if (c.condition) q.set('cond', c.condition);
+  if (c.followUpId) q.set('fu', c.followUpId);
   const qs = q.toString();
   return `#/marche/${encodeURIComponent(patientId)}${qs ? `?${qs}` : ''}`;
 }

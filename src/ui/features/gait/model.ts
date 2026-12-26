@@ -27,6 +27,7 @@ import type {
 } from '../../../core/types/clinical.ts';
 import { STUDY_CONDITION_KEY } from '../../../core/types/clinical.ts';
 import type { IsoDateTime, MeasuredValue } from '../../../core/types/common.ts';
+import { FOLLOWUP_CONDITION_KEY } from '../../../domains/research/measures.ts';
 import type { ProstheticAssessment } from '../../../domains/prosthetics/index.ts';
 import { GAIT_FINDINGS, restorationGoals } from '../../../domains/gait/index.ts';
 
@@ -195,6 +196,20 @@ export function defaultsFromPatient(p: Patient | null | undefined): CaptureFormS
   };
 }
 
+/**
+ * Nombre de cycles réglé pour CE patient (spec §10.6, audit #14) : celui de sa dernière capture faite par le clinicien.
+ * Les captures du patient lui-même (`ownerUid` = son dossier) gardent le réglage par défaut et ne le modifient pas.
+ */
+export function rememberedCycles(
+  list: readonly Pick<Assessment, 'kind' | 'patientId' | 'ownerUid' | 'performedAt' | 'conditions'>[],
+): string | null {
+  const last = list
+    .filter((a) => (a.kind === 'gait' || a.kind === 'prosthetic_gait') && a.ownerUid !== (a.patientId as string))
+    .sort((a, b) => b.performedAt.localeCompare(a.performedAt))[0];
+  const n = Number(last?.conditions?.['targetCycles']);
+  return Number.isInteger(n) && n >= MIN_TARGET_CYCLES && n <= MAX_TARGET_CYCLES ? String(n) : null;
+}
+
 const isOneOf = <T extends string>(list: readonly T[], v: string | undefined): v is T =>
   v !== undefined && (list as readonly string[]).includes(v);
 
@@ -343,6 +358,7 @@ export interface StudyContext {
   readonly studyId?: string;
   readonly timepointId?: string;
   readonly condition?: string;
+  readonly followUpId?: string;
 }
 
 export interface CaptureArgs {
@@ -378,6 +394,7 @@ export function parseCaptureArgs(arg: string | undefined, arg2: string | undefin
   const study = q('study');
   const tp = q('tp');
   const cond = q('cond');
+  const fu = q('fu');
   return {
     patientId: dec(a.path),
     ...(b.path ? { baselineId: dec(b.path) } : {}),
@@ -385,6 +402,7 @@ export function parseCaptureArgs(arg: string | undefined, arg2: string | undefin
       ...(study ? { studyId: study } : {}),
       ...(tp ? { timepointId: tp } : {}),
       ...(cond ? { condition: cond } : {}),
+      ...(fu ? { followUpId: fu } : {}),
     },
   };
 }
@@ -429,6 +447,7 @@ export function buildAssessmentDoc(a: BuildAssessmentArgs): Assessment {
         ...(a.baselineId ? { baselineId: a.baselineId } : {}),
       }),
       ...(a.study?.condition ? { [STUDY_CONDITION_KEY]: a.study.condition } : {}),
+      ...(a.study?.followUpId ? { [FOLLOWUP_CONDITION_KEY]: a.study.followUpId } : {}),
     },
     metrics: metricResults(a.assessment.analyses),
     findings: findingResults(a.assessment, a.prosthetic),

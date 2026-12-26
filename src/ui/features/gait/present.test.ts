@@ -245,3 +245,24 @@ describe('enregistrement et comparaison A/B', () => {
     expect(lines.filter((l) => l.kind === 'row').length).toBeGreaterThan(3);
   });
 });
+
+describe('sens des changements A/B', () => {
+  it('« données insuffisantes » ou « incertain » : ni mieux ni moins bien', () => {
+    const cmp = {
+      metrics: [],
+      determinants: [
+        { id: 'a', a: 'affected', b: 'uncertain', changed: true },
+        { id: 'b', a: 'affected', b: 'preserved', changed: true },
+      ],
+      findings: [
+        { id: 'x', side: 'L', a: 'probable', b: 'insufficient_data' },
+        { id: 'y', side: 'L', a: 'absent', b: 'insufficient_data' },
+        { id: 'z', side: 'L', a: 'probable', b: 'absent' },
+        { id: 'w', side: 'L', a: 'absent', b: 'possible' },
+      ],
+      requiresClinicianValidation: true,
+    } as unknown as Parameters<typeof findingChanges>[0];
+    expect(determinantChanges(cmp).map((c) => c.direction)).toEqual(['other', 'better']);
+    expect(findingChanges(cmp).map((c) => c.direction)).toEqual(['other', 'other', 'better', 'worse']);
+  });
+});

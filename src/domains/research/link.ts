@@ -20,8 +20,16 @@ import type {
 } from '../../core/types/clinical.ts';
 import { STUDY_CONDITION_KEY } from '../../core/types/clinical.ts';
 import type { IsoDateTime } from '../../core/types/common.ts';
-import { fromGaitSide, isGaitMeasure, isPainMeasure, measureUnit, PAIN_METRIC_ID, toGaitSide } from './measures.ts';
-import { followUpSchedule, todayIso, type ScheduleItem } from './schedule.ts';
+import {
+  FOLLOWUP_CONDITION_KEY,
+  fromGaitSide,
+  isGaitMeasure,
+  isPainMeasure,
+  measureUnit,
+  PAIN_METRIC_ID,
+  toGaitSide,
+} from './measures.ts';
+import { followUpSchedule, localDay, todayIso, type ScheduleItem } from './schedule.ts';
 import { provides } from './values.ts';
 
 export interface PromLogRow {
@@ -97,6 +105,17 @@ export function completedMeasures(
   return out;
 }
 
+/** Échéance de ce suivi pour laquelle la capture de marche a été explicitement lancée, sinon null (rattachement par date). */
+function boundTimepoint(fu: FollowUp, a: Assessment): string | null {
+  if (a.patientId !== fu.patientId || (a.kind !== 'gait' && a.kind !== 'prosthetic_gait')) return null;
+  const from = a.conditions?.[FOLLOWUP_CONDITION_KEY];
+  const mine = from ? from === fu.id : !!a.studyId && a.studyId === fu.studyId;
+  return mine && fu.timepoints.some((x) => x.id === a.timepointId) ? (a.timepointId ?? null) : null;
+}
+
+const promKey = (id: string, ts: number): string => `p|${id}|${ts}`;
+const romKey = (test: string, side: string | null | undefined, ts: number): string => `r|${test}|${side ?? ''}|${ts}`;
+
 const inWindow = (it: ScheduleItem, day: string, today: string): boolean =>
   day >= it.windowStart && day <= it.windowEnd && day <= today;
 
@@ -138,16 +157,41 @@ export function reconcileFollowUp(input: ReconcileInput): ReconcileResult {
       { measures: fu.measures, done },
       new Map([...byId, ...created.map((a) => [a.id as string, a] as const)]),
     );
+  // Capture lancée depuis une échéance (« Faire l'analyse ») : rattachée à cette échéance, même en retard ou en avance.
+  for (const a of input.assessments) {
+    const tp = boundTimepoint(fu, a);
+    if (tp && fu.measures.some((m) => provides(m, a))) add(tp, a.id);
+  }
+  const gaitByDate = [...input.assessments].sort((a, b) => a.performedAt.localeCompare(b.performedAt));
   const sched = followUpSchedule(fu, input.today, { completed: doneNow() });
-  const used = new Set<string>(); // une ligne de journal ne sert qu'une échéance
+  // Une ligne de journal ne sert qu'une échéance, y compris celles déjà reliées lors d'un passage précédent.
+  const used = new Set<string>();
+  for (const id of Object.values(done).flat()) {
+    const a = byId.get(id);
+    const ts = a ? Date.parse(a.performedAt) : NaN;
+    for (const m of a?.metrics ?? [])
+      used.add(a!.kind === 'rom' ? romKey(m.metricId, toGaitSide(m.side), ts) : promKey(m.metricId, ts));
+  }
+  const usedElsewhere = (id: string, tp: string): boolean =>
+    Object.entries(done).some(([k, ids]) => k !== tp && (ids as string[]).includes(id));
+  /** Dernière ligne libre de la fenêtre, en laissant les plus récentes aux échéances suivantes de même fenêtre (avant / après). */
+  const pickRow = <R extends { readonly ts: number }>(rows: readonly R[], it: ScheduleItem, mId: string): R | null => {
+    const inside = rows.filter((r) => inWindow(it, todayIso(new Date(r.ts)), input.today)).sort((a, b) => a.ts - b.ts);
+    const later = sched
+      .slice(sched.indexOf(it) + 1)
+      .filter((x) => x.pendingMeasures.some((p) => p.id === mId))
+      .filter((x) => inside.some((r) => inWindow(x, todayIso(new Date(r.ts)), input.today))).length;
+    return inside[Math.max(0, inside.length - 1 - later)] ?? null;
+  };
   for (const it of sched) {
     if (it.status === 'done' || it.status === 'upcoming') continue;
     const tp = it.timepoint.id;
     const pending = new Set(it.pendingMeasures.map((m) => m.id));
     // Marche : évaluation existante dans la fenêtre qui fournit la mesure.
-    for (const a of input.assessments) {
+    for (const a of gaitByDate) {
+      if (boundTimepoint(fu, a) || usedElsewhere(a.id, tp)) continue;
       if (a.patientId !== fu.patientId || (a.kind !== 'gait' && a.kind !== 'prosthetic_gait')) continue;
-      if (!inWindow(it, a.performedAt.slice(0, 10), input.today)) continue;
+      if (!inWindow(it, localDay(a.performedAt), input.today)) continue;
       if (fu.measures.some((m) => pending.has(m.id) && isGaitMeasure(m) && provides(m, a))) {
         add(tp, a.id);
         for (const m of fu.measures) if (provides(m, a)) pending.delete(m.id);
@@ -156,12 +200,12 @@ export function reconcileFollowUp(input: ReconcileInput): ReconcileResult {
     for (const m of fu.measures) {
       if (!pending.has(m.id)) continue;
       if (m.kind === 'prom' && m.metricId && !isPainMeasure(m)) {
-        const row = [...(input.promLog ?? [])]
+        const rows = (input.promLog ?? [])
           .filter((r) => r.id === m.metricId && typeof r.score === 'number' && Number.isFinite(r.score))
-          .filter((r) => !used.has(`p${r.id}${r.ts}`) && inWindow(it, todayIso(new Date(r.ts)), input.today))
-          .sort((a, b) => b.ts - a.ts)[0];
+          .filter((r) => !used.has(promKey(r.id, r.ts)));
+        const row = pickRow(rows, it, m.id);
         if (!row) continue;
-        used.add(`p${row.id}${row.ts}`);
+        used.add(promKey(row.id, row.ts));
         const id = `fu-${fu.id}-${tp}-${m.id}-${row.ts}`;
         const existing = byId.get(id);
         const a =
@@ -184,12 +228,12 @@ export function reconcileFollowUp(input: ReconcileInput): ReconcileResult {
       }
       if (m.kind === 'rom' && m.metricId) {
         const want = toGaitSide(m.side) ?? null;
-        const row = [...(input.romLog ?? [])]
+        const rows = (input.romLog ?? [])
           .filter((r) => r.test === m.metricId && (want === null || r.side === want) && Number.isFinite(r.deg))
-          .filter((r) => !used.has(`r${r.test}${r.side}${r.ts}`) && inWindow(it, todayIso(new Date(r.ts)), input.today))
-          .sort((a, b) => b.ts - a.ts)[0];
+          .filter((r) => !used.has(romKey(r.test, r.side, r.ts)));
+        const row = pickRow(rows, it, m.id);
         if (!row) continue;
-        used.add(`r${row.test}${row.side}${row.ts}`);
+        used.add(romKey(row.test, row.side, row.ts));
         const id = `fu-${fu.id}-${tp}-${m.id}-${row.ts}`;
         const existing = byId.get(id);
         const a =

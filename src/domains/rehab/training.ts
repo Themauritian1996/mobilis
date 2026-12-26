@@ -210,6 +210,12 @@ export interface ItemLike {
   id: string;
   partial?: boolean | undefined;
   redo?: unknown;
+  level?: number | null | undefined;
+  change?: number | undefined;
+  reason?: unknown;
+  /** Niveau du programme après cet essai (exercice refait le même jour). */
+  levelTo?: unknown;
+  sets?: unknown;
 }
 
 /** Exercice enregistré dans la séance du jour. */
@@ -228,6 +234,10 @@ export interface SessionItem {
   [key: string]: unknown;
 }
 
+/** Séries déjà gardées aujourd'hui d'un essai interrompu : elles ont été faites, elles restent au dossier. */
+const keptSets = (prev: ItemLike | undefined): SetRecord[] =>
+  prev?.partial && Array.isArray(prev.sets) ? (prev.sets as SetRecord[]) : [];
+
 /** Exercice terminé en cours de route (retour système, changement d'écran) : on garde les séries faites.
  *  null si un exercice complet existe déjà aujourd'hui (il n'est pas écrasé) ou si aucune série n'est valide. */
 export function partialItem(
@@ -241,7 +251,7 @@ export function partialItem(
   if (!valid.length) return null;
   const prev = existing.find((i) => i.id === id);
   if (prev && !prev.partial) return null;
-  return { id, level, sets: valid, partial: true, ts: now };
+  return { id, level, sets: [...keptSets(prev), ...valid], partial: true, ts: now };
 }
 
 export interface LevelAdjustment {
@@ -249,6 +259,19 @@ export interface LevelAdjustment {
   change: number;
   reason?: string | undefined;
 }
+/** Ressenti en cours de saisie : `null` = pas encore choisi (0 est une vraie réponse). */
+export interface FeedbackDraft {
+  pain: number | null;
+  difficulty: number | null;
+  checkin: string | undefined;
+}
+/** Enregistrable seulement quand le patient a répondu à chaque question : aucune valeur n'est supposée à sa place. */
+export const feedbackReady = <F extends FeedbackDraft>(
+  f: F,
+  needCheckin: boolean,
+): f is F & { pain: number; difficulty: number } =>
+  f.pain !== null && f.difficulty !== null && (!needCheckin || !!f.checkin);
+
 export interface FeedbackInput {
   id: string;
   level: number;
@@ -257,6 +280,37 @@ export interface FeedbackInput {
   difficulty: number;
   note: string;
   now?: number;
+}
+type ProgramProfile = Parameters<typeof P.levelOf>[0];
+/**
+ * Règle de progression appliquée une seule fois par jour et par exercice. Refaire l'exercice remplace l'essai précédent :
+ * une hausse déjà donnée aujourd'hui n'est pas donnée deux fois, et une baisse (douleur, trop difficile, « pire ») n'est
+ * ni annulée ni répétée pour le même bilan du jour. Écrit `item.change` = changement net de la journée.
+ */
+function adjustOnce(
+  profile: ProgramProfile,
+  item: SessionItem,
+  all: readonly unknown[],
+  checkin: string | undefined,
+  prev: ItemLike | undefined,
+): LevelAdjustment {
+  const adjust = P.adjustLevel as (p: unknown, it: unknown, s: unknown, c: unknown) => LevelAdjustment;
+  const cur = P.levelOf(profile, item.id);
+  const before = prev?.change || 0;
+  // Niveau modifié entre-temps (patient ou clinicien) : l'essai précédent n'entre plus en compte
+  const applied = !!before && ((prev?.levelTo as number | undefined) ?? (prev?.level ?? 0) + before) === cur;
+  if (applied && before > 0) {
+    const start = { ...profile, levels: { ...profile.levels, [item.id]: cur - before } };
+    const adj = adjust(start, item, all, checkin);
+    item.change = adj.change;
+    return adj;
+  }
+  const lowered = applied && before < 0;
+  let adj = adjust(profile, item, all, lowered && checkin === 'worse' ? undefined : checkin);
+  if (adj.change > 0 && (prev?.reason === 'pain' || prev?.reason === 'hard'))
+    adj = { level: cur, change: 0, reason: 'steady' };
+  item.change = adj.change + (lowered ? before : 0);
+  return adj;
 }
 /** Exercice terminé avec le ressenti du patient : ajoute l'ajustement de niveau (programme) et le compteur de reprises du jour. */
 export function finishItem(
@@ -276,16 +330,14 @@ export function finishItem(
     ts: f.now ?? Date.now(),
   };
   if (noteTxt) item.note = noteTxt;
-  const adj = (P.adjustLevel as (p: unknown, it: unknown, s: unknown, c: unknown) => LevelAdjustment)(
-    profile,
-    item,
-    all,
-    checkin,
-  );
-  item.change = adj.change;
-  item.reason = adj.reason;
   const prev = existing.find((i) => i.id === f.id);
-  if (prev && !prev.partial) item.redo = ((prev.redo as number | undefined) || 0) + 1; // exercice refait le même jour : on garde le dernier essai
+  const adj = adjustOnce(profile as ProgramProfile, item, all, checkin, prev && !prev.partial ? prev : undefined);
+  item.reason = adj.reason;
+  if (prev && !prev.partial) {
+    item.redo = ((prev.redo as number | undefined) || 0) + 1; // exercice refait le même jour : on garde le dernier essai
+    if (item.change) item['levelTo'] = adj.level;
+  }
+  item.sets = [...keptSets(prev), ...f.sets];
   return { item, adj };
 }
 

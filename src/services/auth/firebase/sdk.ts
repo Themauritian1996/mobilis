@@ -18,6 +18,8 @@ export interface FsDocSnap {
 }
 export interface FsQuerySnap {
   readonly docs: readonly FsDocSnap[];
+  /** `fromCache` : connexion perdue, liste incomplète (souvent vide) venant de la mémoire. */
+  readonly metadata?: { readonly fromCache: boolean };
 }
 export interface FbAuthProvider {
   setCustomParameters(p: Record<string, string>): void;
@@ -43,7 +45,7 @@ export interface FirebaseSdk {
   doc(db: unknown, ...path: string[]): unknown;
   collection(db: unknown, ...path: string[]): unknown;
   getDoc(ref: unknown): Promise<FsDocSnap>;
-  setDoc(ref: unknown, data: unknown, options?: { merge: boolean }): Promise<void>;
+  setDoc(ref: unknown, data: unknown, options?: { merge: boolean } | { mergeFields: string[] }): Promise<void>;
   getDocs(q: unknown): Promise<FsQuerySnap>;
   deleteDoc(ref: unknown): Promise<void>;
   query(base: unknown, ...constraints: unknown[]): unknown;

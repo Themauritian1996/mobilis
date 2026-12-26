@@ -65,6 +65,43 @@ const DEFAULT_SETTINGS: Settings = {
 export const settings = (): Settings => ({ ...DEFAULT_SETTINGS, ...LS.get<Partial<Settings>>('mobilis.settings', {}) });
 export const saveSettings = (patch: Partial<Settings>): void => LS.set('mobilis.settings', { ...settings(), ...patch });
 
+/**
+ * Réglages d'affichage, de voix et de caméra gardés dans la sauvegarde. Jamais la clé IA, l'accès partagé ni les
+ * consentements (image, coach en direct, notifications) : ils se redonnent sur chaque appareil.
+ */
+const BACKUP_KEYS = [
+  'voice',
+  'countAloud',
+  'camera',
+  'theme',
+  'anatomy',
+  'selfView',
+  'guides',
+  'vibrate',
+  'voiceRate',
+  'cueLevel',
+  'textSize',
+  'contrast',
+  'weekStart',
+  'countPartial',
+] as const;
+/** Réglages choisis par l'utilisateur (pas les valeurs par défaut). */
+export const backupSettings = (): Partial<Settings> => {
+  const s = LS.get<Partial<Settings>>('mobilis.settings', {});
+  return Object.fromEntries(BACKUP_KEYS.filter((k) => s[k] !== undefined).map((k) => [k, s[k]]));
+};
+/** Valeur du même type que le réglage par défaut (`weekStart` : texte ou nombre ; `countPartial` : sans défaut). */
+const validSetting = (k: (typeof BACKUP_KEYS)[number], v: unknown): boolean =>
+  k === 'weekStart'
+    ? v === 'auto' || v === 0 || v === 1
+    : typeof v === (k === 'countPartial' ? 'boolean' : typeof DEFAULT_SETTINGS[k]);
+export function restoreSettings(raw: unknown): void {
+  if (!raw || typeof raw !== 'object') return;
+  const s = raw as Record<string, unknown>;
+  const ok = BACKUP_KEYS.filter((k) => s[k] !== undefined && validSetting(k, s[k]));
+  if (ok.length) saveSettings(Object.fromEntries(ok.map((k) => [k, s[k]])));
+}
+
 /** Coach IA en direct effectif : le choix explicite du patient, sinon actif par défaut (la clé est vérifiée à part). */
 export const liveAIOn = (s: Settings = settings()): boolean => s.liveAI !== false;
 

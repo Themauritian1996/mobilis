@@ -1,4 +1,5 @@
 // Bilan motivant de fin de séance : résume les exercices faits, la régularité et l'évolution hebdomadaire.
+import { formatDecimal } from '../../domains/outcomes/follow-up.ts';
 import { getLang } from '../../core/i18n/engine.ts';
 import type { LangCode } from '../../core/types/common.ts';
 import { esc } from './html.ts';
@@ -222,7 +223,7 @@ export function computeSessionCelebration(
   if (streak > 0) highlights.push(c.streak(streak));
   if (sessionsThisWeek > 0) highlights.push(c.weekSessions(sessionsThisWeek, plannedPerWeek));
   if (painImproved && painDelta !== null) {
-    highlights.push(c.painDownChip(Math.abs(painDelta).toFixed(1)));
+    highlights.push(c.painDownChip(formatDecimal(Math.abs(painDelta), lang, 1, 1)));
   } else if (hasPrevActivity && painDelta !== null && Math.abs(painDelta) < 0.5) {
     highlights.push(c.painStableChip);
   }
